@@ -1,7 +1,5 @@
 package com.sprintstart.sprintstartbackend.insights.service
 
-import com.sprintstart.sprintstartbackend.ApplicationConfig
-import com.sprintstart.sprintstartbackend.chat.external.events.ChatQuestionAskedEvent
 import com.sprintstart.sprintstartbackend.insights.InsightsAiClient
 import com.sprintstart.sprintstartbackend.insights.model.ai.AiFaqClassifyRequest
 import com.sprintstart.sprintstartbackend.insights.model.ai.AiFaqClassifyResponse
@@ -10,7 +8,9 @@ import com.sprintstart.sprintstartbackend.insights.model.entity.FaqGroup
 import com.sprintstart.sprintstartbackend.insights.model.entity.FaqQuestion
 import com.sprintstart.sprintstartbackend.insights.repository.FaqGroupRepository
 import com.sprintstart.sprintstartbackend.insights.repository.FaqQuestionRepository
+import com.sprintstart.sprintstartbackend.knowledge.external.event.QuestionAskedEvent
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
+import com.sprintstart.sprintstartbackend.shared.config.ApplicationConfig
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
@@ -50,10 +50,8 @@ class FaqLiveUpdateService(
     // @Transactional cannot be used here, the methods are suspend.
     private val txTemplate = TransactionTemplate(transactionManager)
 
-    // Two questions asked at the same time in one project would otherwise be classified against
-    // the same snapshot and could each open an entry for the same question, or both trip the
-    // ceiling and run two merge passes over the same rows. Per project rather than global, so one
-    // busy project cannot stall another's updates.
+    // Locked per project: two questions classified against one snapshot could each open an entry for the same
+    // question or run two merges, and one busy project must not stall another.
     private val projectLocks = ConcurrentHashMap<UUID, Mutex>()
 
     private val faqConfig get() = applicationConfig.insights.faq
@@ -65,13 +63,11 @@ class FaqLiveUpdateService(
      * filed, or when the AI service classifies it as not a real question.
      */
     @Tracked("Filing an asked question into the FAQ")
-    suspend fun onQuestionAsked(event: ChatQuestionAskedEvent) {
+    suspend fun onQuestionAsked(event: QuestionAskedEvent) {
         if (!faqConfig.liveUpdates) return
 
         projectLocks.computeIfAbsent(event.projectId) { Mutex() }.withLock {
-            // Events can be redelivered; counting the same message twice would inflate whichever
-            // group it lands in and quietly corrupt the frequency ranking the whole panel is
-            // ordered by.
+            // Events can be redelivered; counting a message twice would skew the frequency ranking.
             if (faqQuestionRepository.existsBySourceMessageId(event.messageId)) {
                 logger.debug("Question from message {} is already filed, skipping", event.messageId)
                 return
@@ -91,12 +87,8 @@ class FaqLiveUpdateService(
                 return
             }
 
-            // Only a new entry can make a merge possible. When the question joined an existing
-            // one the entry set is unchanged since the last attempt — same titles, same
-            // representative questions — and only the counts moved, which decide *which* entry
-            // survives a merge, never *whether* one exists. Retrying would ask the same model the
-            // same thing about the same data. Without this guard a project sitting one entry over
-            // the ceiling with nothing mergeable paid for that answer on every single message.
+            // Only a new entry can make a merge possible; when the question joined an existing one, retrying
+            // would ask the model the same thing about the same entries.
             if (apply(event, classification)) {
                 faqConsolidationService.enforceGroupLimit(event.projectId)
             }
@@ -114,13 +106,11 @@ class FaqLiveUpdateService(
      *
      * @return whether this opened a new entry rather than joining an existing one.
      */
-    private fun apply(event: ChatQuestionAskedEvent, classification: AiFaqClassifyResponse): Boolean {
+    private fun apply(event: QuestionAskedEvent, classification: AiFaqClassifyResponse): Boolean {
         val matchedId = classification.groupId?.let(::parseUuidOrNull)
 
-        return txTemplate.execute {
-            // Re-read rather than reuse the snapshot: it was loaded outside this transaction and
-            // before an AI call that can take seconds, so its entities are detached and its counts
-            // may already be stale.
+        return txTemplate.execute { _ ->
+            // Re-read: the snapshot is detached and may be stale after the AI call.
             val matched = matchedId
                 ?.let { faqGroupRepository.findByIdAndProjectId(it, event.projectId).orElse(null) }
 
@@ -146,10 +136,10 @@ class FaqLiveUpdateService(
             matched == null
             // Defaults to "nothing new": a transaction that never ran cannot have opened an entry,
             // and claiming otherwise would trigger a pointless merge attempt.
-        } ?: false
+        }
     }
 
-    private fun newGroup(event: ChatQuestionAskedEvent, classification: AiFaqClassifyResponse): FaqGroup {
+    private fun newGroup(event: QuestionAskedEvent, classification: AiFaqClassifyResponse): FaqGroup {
         val question = classification.question.ifBlank { event.question }
         val group = FaqGroup(
             projectId = event.projectId,

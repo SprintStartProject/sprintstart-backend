@@ -1,0 +1,15 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>TooGenericExceptionCaught:ConfluencePageIngestionService.kt:ConfluencePageIngestionService$@Suppress("SwallowedException") exception: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:ConfluencePageIngestionService.kt:ConfluencePageIngestionService$exception: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:CustomOnDiskCache.kt:CustomOnDiskCache$@Suppress("SwallowedException") e: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:GitRevisionState.kt:GitRevisionState$@Suppress("SwallowedException") e: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:NotionPageSyncService.kt:NotionPageSyncService$exception: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:NotionWorkspaceIngestionService.kt:NotionWorkspaceIngestionService$@Suppress("SwallowedException") exception: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:OnboardingPersonalizationService.kt:OnboardingPersonalizationService$cause: Throwable</ID>
+    <ID>TooGenericExceptionCaught:TrackedAspect.kt:TrackedAspect$ex: Throwable</ID>
+    <ID>TooGenericExceptionThrown:StarterWorkTaskProposalServiceTest.kt:StarterWorkTaskProposalServiceTest.StreamGenerate$throw RuntimeException("ai down")</ID>
+  </CurrentIssues>
+</SmellBaseline>

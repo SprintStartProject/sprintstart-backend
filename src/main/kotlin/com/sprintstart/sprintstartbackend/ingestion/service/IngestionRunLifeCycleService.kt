@@ -1,13 +1,13 @@
 package com.sprintstart.sprintstartbackend.ingestion.service
 
 import com.sprintstart.sprintstartbackend.ingestion.events.RunFinishedEvent
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.AiSyncStatus
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRun
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRunStatus
 import com.sprintstart.sprintstartbackend.ingestion.model.exceptions.IngestionRunNotFoundException
 import com.sprintstart.sprintstartbackend.ingestion.repository.IngestionRunRepository
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import jakarta.transaction.Transactional
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.repository.findByIdOrNull
@@ -53,31 +53,43 @@ class IngestionRunLifeCycleService(
         sourceInstanceId: UUID? = null,
         sourceInstanceRef: String? = null,
     ) {
-        val ingestionRun = ingestionRunRepository.findByIdOrNull(transactionId)
-        if (ingestionRun == null) {
-            val initialAiSyncStatus =
-                if (status == IngestionRunStatus.FAILED) AiSyncStatus.NOT_APPLICABLE else AiSyncStatus.PENDING
-            val ingestionRun = IngestionRun(
-                id = transactionId,
-                sourceSystem = sourceSystem,
-                sourceInstanceId = sourceInstanceId,
-                sourceInstanceRef = sourceInstanceRef,
-                status = status,
-                failureReason = failureReason.truncateToDbLimit(),
-                finishedAt = if (status == IngestionRunStatus.FAILED) Instant.now() else null,
-                aiSyncStatus = initialAiSyncStatus,
-            )
-            ingestionRunRepository.save(ingestionRun)
+        val start = RunStart(transactionId, sourceSystem, status, failureReason, sourceInstanceId, sourceInstanceRef)
+        val existing = ingestionRunRepository.findByIdOrNull(transactionId)
+        if (existing == null) {
+            ingestionRunRepository.save(start.toNewRun())
         } else {
-            ingestionRun.status = status
-            ingestionRun.finishedAt = if (status == IngestionRunStatus.FAILED) Instant.now() else null
-            ingestionRun.failureReason = failureReason.truncateToDbLimit()
-            if (status == IngestionRunStatus.FAILED) {
-                ingestionRun.aiSyncStatus = AiSyncStatus.NOT_APPLICABLE
-            }
-            // Backfill source-instance metadata if a later lifecycle call resolved it.
-            if (ingestionRun.sourceInstanceId == null) ingestionRun.sourceInstanceId = sourceInstanceId
-            if (ingestionRun.sourceInstanceRef == null) ingestionRun.sourceInstanceRef = sourceInstanceRef
+            start.applyTo(existing)
+        }
+    }
+
+    private class RunStart(
+        val run: UUID,
+        val sourceSystem: SourceSystem,
+        val status: IngestionRunStatus,
+        val failureReason: String?,
+        val instance: UUID?,
+        val instanceRef: String?,
+    ) {
+        private val failed = status == IngestionRunStatus.FAILED
+
+        fun toNewRun() = IngestionRun(
+            id = run,
+            sourceSystem = sourceSystem,
+            sourceInstanceId = instance,
+            sourceInstanceRef = instanceRef,
+            status = status,
+            failureReason = failureReason.truncateToDbLimit(),
+            finishedAt = if (failed) Instant.now() else null,
+            aiSyncStatus = if (failed) AiSyncStatus.NOT_APPLICABLE else AiSyncStatus.PENDING,
+        )
+
+        fun applyTo(existing: IngestionRun) {
+            existing.status = status
+            existing.finishedAt = if (failed) Instant.now() else null
+            existing.failureReason = failureReason.truncateToDbLimit()
+            if (failed) existing.aiSyncStatus = AiSyncStatus.NOT_APPLICABLE
+            if (existing.sourceInstanceId == null) existing.sourceInstanceId = instance
+            if (existing.sourceInstanceRef == null) existing.sourceInstanceRef = instanceRef
         }
     }
 
@@ -158,10 +170,7 @@ class IngestionRunLifeCycleService(
     fun finishRun(run: IngestionRun, successfulItemCount: Int = 0) {
         require(successfulItemCount >= 0) { "Successful item count must not be negative" }
         val changedArtifactCount = run.ingestedCount + run.updatedCount + run.deletedCount
-        // Work that moves no counter and still has to reach the AI index: an artifact an earlier
-        // run stored that this one re-scoped into another project, or whose `state`/labels moved.
-        // Neither is an ingest, an update or a delete -- by design, since nothing was fetched --
-        // so counting only the counters would call such a run empty and skip its sync entirely.
+        // Re-scoping or a moved state/label changes no counter but still has to reach the AI index.
         val hasPendingAiWork = run.artifactIdsToReingest.isNotEmpty() || run.artifactIdsToDeindex.isNotEmpty()
         val didSomething = changedArtifactCount > 0 || hasPendingAiWork
 
@@ -181,8 +190,7 @@ class IngestionRunLifeCycleService(
         ) {
             publisher.publishEvent(RunFinishedEvent(run.id))
         } else {
-            // Nothing was ingested, updated, deleted or re-scoped, so there is nothing for the AI
-            // sync layer to act on -- it will never run for this id.
+            // Nothing for the AI sync to act on; it never runs for this id.
             run.aiSyncStatus = AiSyncStatus.NOT_APPLICABLE
         }
     }

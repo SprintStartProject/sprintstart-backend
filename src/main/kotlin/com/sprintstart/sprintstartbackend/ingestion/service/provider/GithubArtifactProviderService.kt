@@ -1,8 +1,8 @@
 package com.sprintstart.sprintstartbackend.ingestion.service.provider
 
-import com.sprintstart.sprintstartbackend.connectors.github.external.GithubRepositoryApi
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.files.GithubFileDeletedEvent
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.GithubRepositoryApi
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.files.GithubFileDeletedEvent
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.files.GithubFilesResyncedEvent
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.GithubArtifactMetadata
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.GithubOrgMetadataArtifactMetadata
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.command.GithubArtifactCommand
@@ -14,6 +14,8 @@ import com.sprintstart.sprintstartbackend.ingestion.model.mapper.ArtifactMetadat
 import com.sprintstart.sprintstartbackend.ingestion.model.mapper.SourceIdFactory
 import com.sprintstart.sprintstartbackend.ingestion.repository.ArtifactRepository
 import com.sprintstart.sprintstartbackend.ingestion.repository.IngestionRunRepository
+import com.sprintstart.sprintstartbackend.ingestion.repository.escapeLikeLiteral
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import jakarta.transaction.Transactional
 import org.springframework.stereotype.Service
 import java.time.Instant
@@ -57,11 +59,17 @@ class GithubArtifactProviderService(
     fun persistArtifact(command: GithubArtifactCommand) {
         val runId = command.ingestionRunId
         val projectIds = when (command.metadata) {
-            is GithubArtifactMetadata ->
+            is GithubArtifactMetadata -> {
                 githubRepositoryApi.getRepositoryProjectIdsById(command.metadata.repositoryId).toMutableSet()
-            is GithubOrgMetadataArtifactMetadata ->
+            }
+
+            is GithubOrgMetadataArtifactMetadata -> {
                 githubRepositoryApi.getProjectIdsByOwner(command.metadata.login).toMutableSet()
-            else -> mutableSetOf()
+            }
+
+            else -> {
+                mutableSetOf()
+            }
         }
 
         val existing = artifactRepository.findBySourceId(command.sourceId)
@@ -145,72 +153,20 @@ class GithubArtifactProviderService(
             // link is ever worth acting on.
             ArtifactType.COMMIT,
             ArtifactType.ORG_METADATA,
-            -> ArtifactChange.NOTHING
+            -> {
+                ArtifactChange.NOTHING
+            }
 
             // Confluence pages never reach this provider; they have one of their own.
-            ArtifactType.PAGE -> error("GitHub artifact commands do not support PAGE artifacts")
-
-            ArtifactType.FILE -> {
-                if (artifact.hash == command.hash) {
-                    ArtifactChange.NOTHING
-                } else {
-                    artifact.content = command.bodyText
-                    artifact.hash = command.hash
-                    ArtifactChange(content = true)
-                }
+            ArtifactType.PAGE -> {
+                error("GitHub artifact commands do not support PAGE artifacts")
             }
 
-            // State and labels are refreshed on every fetch, regardless of the hash: an issue being
-            // closed or re-labeled doesn't move its title or body, so gating them on hash equality
-            // would silently miss exactly the updates they exist for. Neither counts as a content
-            // change -- they leave `lastChangedAt` and the run's update count alone -- but both
-            // travel in the AI payload, so they still have to reach the index.
-            ArtifactType.ISSUE -> {
-                // Compared as sets: GitHub returns an issue's labels in no guaranteed order, and a
-                // list comparison would call a pure reordering a change -- putting every issue in
-                // the repository up for re-embedding on a nightly run that altered nothing.
-                val trackingChanged =
-                    artifact.state != command.state ||
-                        artifact.labels.toSet() != command.labels.toSet()
-                artifact.state = command.state
-                artifact.labels.clear()
-                artifact.labels.addAll(command.labels)
+            ArtifactType.FILE -> applyFile(artifact, command)
 
-                val contentChanged = artifact.hash != command.hash
-                if (contentChanged) {
-                    artifact.title = command.title
-                    artifact.content = command.bodyText
-                    artifact.hash = command.hash
-                }
-                ArtifactChange(content = contentChanged, tracking = trackingChanged)
-            }
+            ArtifactType.ISSUE -> applyIssue(artifact, command)
 
-            // Pull requests carry no content hash, so the stored title and body are compared
-            // directly. Overwriting them unconditionally, as this did before, counted every
-            // re-fetch as an update: it inflated the run's update count, re-sent unchanged pull
-            // requests to be embedded again, and would make `lastChangedAt` move on a sync that
-            // changed nothing.
-            ArtifactType.PULL_REQUEST -> {
-                val trackingChanged = artifact.state != command.state
-                // Refreshed on every fetch, for the same reason as an issue's state: a pull request
-                // being merged or reviewed moves none of its text.
-                artifact.state = command.state
-                artifact.mergedAtSource = command.mergedAtSource
-                artifact.firstResponseAtSource = command.firstResponseAtSource
-                artifact.changesRequestedCount = command.changesRequestedCount
-                // Backfills rows written before these were persisted; a source creation time never changes.
-                if (artifact.createdAtSource == null) {
-                    artifact.createdAtSource = command.createdAtSource
-                }
-
-                val contentChanged =
-                    artifact.title != command.title || artifact.content != command.bodyText
-                if (contentChanged) {
-                    artifact.title = command.title
-                    artifact.content = command.bodyText
-                }
-                ArtifactChange(content = contentChanged, tracking = trackingChanged)
-            }
+            ArtifactType.PULL_REQUEST -> applyPullRequest(artifact, command)
         }
 
     /**
@@ -293,6 +249,96 @@ class GithubArtifactProviderService(
         run.deletedCount++
         run.artifactIdsToDeindex.add(artifact.id.toString())
     }
+
+    /**
+     * Removes stored file artifacts a fallback full ingest did not see, and records them for AI
+     * deindexing at the end of the run.
+     *
+     * A full ingest re-upserts everything it visits but never reports deletions, so files removed
+     * while the cursor revision was missing would otherwise linger in the store and the index
+     * forever. Only file artifacts of this repository are candidates, and only those whose path is
+     * absent from the visited set go: failed reads are visited too, so an unreadable file is kept,
+     * not mistaken for a deleted one.
+     *
+     * The run is locked once for the whole reconciliation, like the single-delete path locks it per
+     * file. When nothing is stale the run is left untouched.
+     *
+     * @param event The resync event carrying repository identity and every path the full ingest saw.
+     * @throws IngestionRunNotFoundException when the run id is unknown.
+     */
+    @Transactional
+    fun reconcileDeletedFiles(event: GithubFilesResyncedEvent) {
+        val prefix = "github:${event.repositoryOwner}/${event.repositoryName}:${ArtifactType.FILE}:"
+        val stale = artifactRepository
+            .findAllBySourceIdPrefix(escapeLikeLiteral(prefix))
+            .filter { it.artifactType == ArtifactType.FILE }
+            .filter { it.sourceId.startsWith(prefix) }
+            .filter { it.sourceId.removePrefix(prefix) !in event.visitedPaths }
+        if (stale.isEmpty()) return
+
+        val run = lockRun(event.transactionId)
+        stale.forEach { artifact ->
+            artifactRepository.deleteById(artifact.id)
+            run.deletedCount++
+            run.artifactIdsToDeindex.add(artifact.id.toString())
+        }
+    }
+}
+
+private fun applyFile(artifact: Artifact, command: GithubArtifactCommand): ArtifactChange {
+    if (artifact.hash == command.hash) return ArtifactChange.NOTHING
+
+    artifact.content = command.bodyText
+    artifact.hash = command.hash
+    return ArtifactChange(content = true)
+}
+
+/**
+ * State and labels refresh on every fetch: closing or re-labelling an issue moves no text. Neither is a
+ * content change, but both travel in the AI payload.
+ */
+private fun applyIssue(artifact: Artifact, command: GithubArtifactCommand): ArtifactChange {
+    // Compared as sets: GitHub returns labels in no guaranteed order.
+    val trackingChanged =
+        artifact.state != command.state ||
+            artifact.labels.toSet() != command.labels.toSet()
+    artifact.state = command.state
+    artifact.labels.clear()
+    artifact.labels.addAll(command.labels)
+
+    val contentChanged = artifact.hash != command.hash
+    if (contentChanged) {
+        artifact.title = command.title
+        artifact.content = command.bodyText
+        artifact.hash = command.hash
+    }
+    return ArtifactChange(content = contentChanged, tracking = trackingChanged)
+}
+
+/**
+ * Pull requests carry no content hash, so title and body are compared; overwriting them would count every
+ * re-fetch as an update and re-embed it.
+ */
+private fun applyPullRequest(artifact: Artifact, command: GithubArtifactCommand): ArtifactChange {
+    val trackingChanged = artifact.state != command.state
+    // Refreshed on every fetch, for the same reason as an issue's state: a pull request
+    // being merged or reviewed moves none of its text.
+    artifact.state = command.state
+    artifact.mergedAtSource = command.mergedAtSource
+    artifact.firstResponseAtSource = command.firstResponseAtSource
+    artifact.changesRequestedCount = command.changesRequestedCount
+    // Backfills rows written before these were persisted; a source creation time never changes.
+    if (artifact.createdAtSource == null) {
+        artifact.createdAtSource = command.createdAtSource
+    }
+
+    val contentChanged =
+        artifact.title != command.title || artifact.content != command.bodyText
+    if (contentChanged) {
+        artifact.title = command.title
+        artifact.content = command.bodyText
+    }
+    return ArtifactChange(content = contentChanged, tracking = trackingChanged)
 }
 
 /**

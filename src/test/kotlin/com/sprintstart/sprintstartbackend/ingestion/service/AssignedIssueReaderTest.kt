@@ -1,6 +1,5 @@
 package com.sprintstart.sprintstartbackend.ingestion.service
 
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraArtifactMetadataWrapper
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraAuthor
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraIssueHistory
@@ -12,6 +11,7 @@ import com.sprintstart.sprintstartbackend.ingestion.model.entity.Artifact
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.ArtifactType
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRun
 import com.sprintstart.sprintstartbackend.ingestion.model.mapper.ArtifactMetadataJsonMapper
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -159,7 +159,7 @@ class AssignedIssueReaderTest {
     }
 
     /**
-     * Rework is half the operational definition of autonomy — "done, with nothing sent back" —
+     * Rework is what tells clean work from work sent back -- "done, with nothing sent back" --
      * so a flat zero here would hand every tracked issue a clean run it had not earned. Somebody
      * else moving the issue out of a status the hire put it in is the tracker's version of a review
      * asking for changes.

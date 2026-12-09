@@ -1,7 +1,6 @@
 package com.sprintstart.sprintstartbackend.ingestion.model.mapper
 
 import com.sprintstart.sprintstartbackend.connectors.jira.external.events.issues.JiraIssueFetchedEvent
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraAuthor
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraIssueComment
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraIssueHistory
@@ -11,11 +10,14 @@ import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraIssueType
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.JiraProject
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.command.JiraArtifactCommand
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.ArtifactType
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import org.springframework.stereotype.Component
 
 @Component
 class JiraArtifactMapper {
     fun toCommand(event: JiraIssueFetchedEvent): JiraArtifactCommand {
+        val fields = event.issue.fields
+
         return JiraArtifactCommand(
             ingestionRunId = event.transactionId,
             sourceSystem = SourceSystem.JIRA,
@@ -25,28 +27,21 @@ class JiraArtifactMapper {
             issueType = event.getIssueType(),
             issueId = event.issue.id,
             issueKey = event.issue.key,
-            summary = event.issue.fields.summary,
-            description = event.issue.fields.description
-                ?.content ?: "",
+            summary = fields.summary,
+            description = fields.description?.content.orEmpty(),
             createdBy = event.getCreator(),
             reportedBy = event.getReporter(),
             assignee = event.getAssignee(),
-            createdAt = event.issue.fields.created
-                .toInstant(),
-            updatedAt = event.issue.fields.updated
-                .toInstant(),
+            createdAt = fields.created.toInstant(),
+            updatedAt = fields.updated.toInstant(),
             project = event.getProject(),
             history = event.getChangelog(),
             comments = event.getComments(),
-            statusName = event.issue.fields.status.name,
-            statusDescription = event.issue.fields.status.description,
-            // Jira's category *key* ("new" / "indeterminate" / "done"), not its name: the name is
-            // display text Jira localizes, so a German instance reports "Fertig" and an English
-            // one "Done" for the same category. Falling back to the status name when a response
-            // carries no category at all keeps the English case working, which is all it ever did.
-            statusCategory = event.issue.fields.status.category
-                ?.key
-                ?: event.issue.fields.status.name,
+            statusName = fields.status.name,
+            statusDescription = fields.status.description,
+            // The category key, not its name: Jira localizes the name ("Fertig", "Done"). Without a category,
+            // the status name stands in.
+            statusCategory = fields.status.category?.key ?: fields.status.name,
             projectIds = event.projectIds,
         )
     }
@@ -138,8 +133,8 @@ fun JiraIssueFetchedEvent.getChangelog(): JiraIssueHistory {
                     JiraIssueHistorySubitem(
                         field = it.field,
                         fieldtype = it.fieldtype,
-                        from = it.fromString ?: "",
-                        to = it.toString ?: "",
+                        from = it.fromString.orEmpty(),
+                        to = it.toString.orEmpty(),
                     )
                 },
             )

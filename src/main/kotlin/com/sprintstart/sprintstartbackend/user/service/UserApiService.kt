@@ -2,6 +2,7 @@ package com.sprintstart.sprintstartbackend.user.service
 
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
 import com.sprintstart.sprintstartbackend.user.external.DeclaredSkill
+import com.sprintstart.sprintstartbackend.user.external.DirectoryMatch
 import com.sprintstart.sprintstartbackend.user.external.GithubSeedingContext
 import com.sprintstart.sprintstartbackend.user.external.UserApi
 import com.sprintstart.sprintstartbackend.user.external.UserOnboardingProfile
@@ -14,6 +15,7 @@ import com.sprintstart.sprintstartbackend.user.model.entity.Project
 import com.sprintstart.sprintstartbackend.user.model.entity.ProjectRole
 import com.sprintstart.sprintstartbackend.user.model.entity.ProjectUserAssignment
 import com.sprintstart.sprintstartbackend.user.model.entity.User
+import com.sprintstart.sprintstartbackend.user.model.mapper.effectivePermissionGroup
 import com.sprintstart.sprintstartbackend.user.model.mapper.toUserApiDto
 import com.sprintstart.sprintstartbackend.user.repository.ProjectRepository
 import com.sprintstart.sprintstartbackend.user.repository.UserRepository
@@ -70,6 +72,18 @@ class UserApiService(
     }
 
     /**
+     * Resolves the external authentication identifier for an internal user ID.
+     *
+     * @param userId Internal user identifier.
+     * @return The matching auth ID when present.
+     */
+    @Transactional(readOnly = true)
+    @Tracked("Resolving auth ID by user ID")
+    override fun getAuthIdByUserId(userId: UUID): Optional<String> {
+        return userRepository.findAuthIdById(userId)
+    }
+
+    /**
      * Retrieves a user by their external authentication identifier.
      *
      * @param authId The external authentication identifier of the user.
@@ -117,12 +131,8 @@ class UserApiService(
             }
 
             if (!roleIds.isNullOrEmpty()) {
-                // Roles are scoped to the project membership, so this travels through the
-                // assignment: "holds one of these roles on *some* project". That is the question a
-                // user search asks — narrowing it to a project would need a project to narrow to,
-                // which this filter does not take. Combining it with `projectIds` still works, but
-                // the two are independent: they can match via different projects, which is the
-                // pre-existing behaviour of two separate joins.
+                // Roles belong to a project membership, so this matches users holding one of the roles on
+                // some project; combined with `projectIds`, the two may match via different projects.
                 val roleJoin = root
                     .join<User, ProjectUserAssignment>("projectAssignments", JoinType.INNER)
                     .join<ProjectUserAssignment, ProjectRole>("projectRoles", JoinType.INNER)
@@ -134,7 +144,6 @@ class UserApiService(
                 predicates.add(projectJoin.get<UUID>("id").`in`(projectIds))
             }
 
-            // query.distinct(true) because join might return multiple rows for the same user
             query.distinct(true)
 
             if (predicates.isEmpty()) null else cb.and(*predicates.toTypedArray())
@@ -212,10 +221,8 @@ class UserApiService(
         val user = userRepository.findById(userId).orElseThrow {
             ResponseStatusException(HttpStatus.NOT_FOUND, "No user found with id: $userId")
         }
-        // Delegated rather than reimplemented: GithubLoginService owns normalisation, the syntax
-        // and uniqueness rules, and the rule that changing the login discards the verification
-        // verdict about the old one. SELF_DECLARED because the hire said it themselves -- being
-        // told it in conversation is not a PM confirming it.
+        // SELF_DECLARED: the hire said it themselves. GithubLoginService owns normalisation, the rules and
+        // dropping the old verdict.
         githubLoginService.apply(user, githubLogin, GithubLoginSource.SELF_DECLARED)
         return userRepository.save(user).githubLogin.orEmpty()
     }
@@ -257,8 +264,54 @@ class UserApiService(
             .orElse(false)
     }
 
+    /**
+     * One person by an identifier somebody already has, or nobody.
+     *
+     * Blank input is nobody rather than everybody — the difference between a lookup and a listing,
+     * and the whole reason this exists next to [searchUsers]. More than one match is also nobody:
+     * an email and a GitHub login could belong to two different people, and answering with either
+     * would be this method guessing which one the caller meant.
+     */
+    @Transactional(readOnly = true)
+    override fun findByExactEmailOrGithubLogin(query: String): Optional<DirectoryMatch> {
+        val needle = query.trim()
+        if (needle.isBlank()) {
+            return Optional.empty()
+        }
+
+        // An exact match on either identifier, so nothing a caller types can widen it into a search.
+        val exactly = Specification<User> { root, _, cb ->
+            cb.or(
+                cb.equal(cb.lower(root.get("email")), needle.lowercase()),
+                cb.equal(cb.lower(root.get("githubLogin")), needle.lowercase()),
+            )
+        }
+        val only = userRepository.findAll(exactly).singleOrNull() ?: return Optional.empty()
+
+        return Optional.of(
+            DirectoryMatch(
+                userId = only.id,
+                displayName = "${only.firstname} ${only.lastname}".trim().ifBlank { only.username },
+            ),
+        )
+    }
+
     @Transactional(readOnly = true)
     @Tracked("Checking if user manages project")
+    override fun isAdmin(authId: String): Boolean =
+        userRepository
+            .findByAuthId(authId)
+            .map { user -> Role.ADMIN in user.roles }
+            .orElse(false)
+
+    @Transactional(readOnly = true)
+    @Tracked("Reading user permission group")
+    override fun getPermissionGroup(userId: UUID): Role? =
+        userRepository
+            .findById(userId)
+            .map { it.effectivePermissionGroup() }
+            .orElse(null)
+
     override fun canManageProject(authId: String, projectId: UUID): Boolean {
         val user = userRepository.findByAuthId(authId).orElse(null)
             ?: return false

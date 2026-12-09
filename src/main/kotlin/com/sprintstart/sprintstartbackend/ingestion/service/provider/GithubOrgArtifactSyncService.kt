@@ -1,15 +1,16 @@
 package com.sprintstart.sprintstartbackend.ingestion.service.provider
 
-import com.sprintstart.sprintstartbackend.connectors.github.external.GithubRepositoryApi
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.GithubRepositoryApi
 import com.sprintstart.sprintstartbackend.ingestion.ArtifactIngestionClient
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.ArtifactProjectsAiRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.ArtifactProjectsAiSyncRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.AI_SYNC_STATUS_FAILED
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.ArtifactProjectsAiSyncResponse
+import com.sprintstart.sprintstartbackend.ingestion.model.exceptions.IngestionResponseException
 import com.sprintstart.sprintstartbackend.ingestion.repository.ArtifactRepository
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
-import com.sprintstart.sprintstartbackend.upload.model.exceptions.IngestionResponseException
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
@@ -32,6 +33,7 @@ class GithubOrgArtifactSyncService(
     private val githubRepositoryApi: GithubRepositoryApi,
     private val artifactIngestionClient: ArtifactIngestionClient,
     transactionManager: PlatformTransactionManager,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val transactionTemplate = TransactionTemplate(transactionManager)
@@ -46,19 +48,7 @@ class GithubOrgArtifactSyncService(
      */
     @Tracked("Reconciling GitHub org artifact project memberships")
     suspend fun syncOrgArtifact(owner: String) {
-        val (artifactId, targetProjectIds) = withContext(Dispatchers.IO) {
-            transactionTemplate.execute {
-                val artifact = artifactRepository.findOrgMetadataArtifact(SourceSystem.GITHUB, owner)
-                    ?: return@execute null
-                val targetProjectIds = githubRepositoryApi.getProjectIdsByOwner(owner)
-                if (artifact.setProjectIds(targetProjectIds)) {
-                    artifactRepository.save(artifact)
-                    artifact.id to targetProjectIds
-                } else {
-                    null
-                }
-            }
-        } ?: return
+        val (artifactId, targetProjectIds) = relinkProjects(owner) ?: return
 
         logger.info(
             "Syncing org artifact {} for owner {} with {} project(s) to AI index",
@@ -89,7 +79,22 @@ class GithubOrgArtifactSyncService(
 
         throw IngestionResponseException(
             "Org artifact for $owner was updated locally but kept its old membership in the AI index" +
-                (failed.firstNotNullOfOrNull { it.errorMessage }?.let { " (first reported cause: $it)" } ?: ""),
+                (failed.firstNotNullOfOrNull { it.errorMessage }?.let { " (first reported cause: $it)" }.orEmpty()),
         )
+    }
+
+    /** Points the org artifact of [owner] at the projects its repositories belong to, or null when nothing changed. */
+    private suspend fun relinkProjects(owner: String): Pair<UUID, Set<UUID>>? = withContext(ioDispatcher) {
+        transactionTemplate.execute {
+            val artifact = artifactRepository.findOrgMetadataArtifact(SourceSystem.GITHUB, owner)
+                ?: return@execute null
+            val targetProjectIds = githubRepositoryApi.getProjectIdsByOwner(owner)
+            if (artifact.setProjectIds(targetProjectIds)) {
+                artifactRepository.save(artifact)
+                artifact.id to targetProjectIds
+            } else {
+                null
+            }
+        }
     }
 }

@@ -1,13 +1,16 @@
 package com.sprintstart.sprintstartbackend.user.service
 
+import com.sprintstart.sprintstartbackend.user.external.SessionActivityApi
 import com.sprintstart.sprintstartbackend.user.external.events.UserSessionStartedEvent
 import com.sprintstart.sprintstartbackend.user.repository.UserRepository
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 
 /**
  * Detects session boundaries from authenticated request traffic.
@@ -26,7 +29,8 @@ class SessionActivityService(
     private val eventPublisher: ApplicationEventPublisher,
     @Value("\${sprintstart.session.idle-threshold}")
     private val idleThreshold: Duration,
-) {
+    private val clock: Clock,
+) : SessionActivityApi {
     /**
      * Records authenticated activity for the user identified by [authId], publishing
      * [UserSessionStartedEvent] when the gap since their last recorded activity exceeds
@@ -49,5 +53,27 @@ class SessionActivityService(
         if (previous != null && Duration.between(previous, now) > idleThreshold) {
             eventPublisher.publishEvent(UserSessionStartedEvent(user.id))
         }
+    }
+
+    @Transactional
+    override fun recordVisit(userId: UUID): Boolean {
+        val user = userRepository
+            .findById(userId)
+            .orElseThrow()
+
+        val now = clock.instant()
+
+        val longAbsence = user.lastSeenAt
+            ?.let { Duration.between(it, now) > idleThreshold }
+            ?: false
+
+        user.lastSeenAt = now
+        userRepository.save(user)
+
+        if (longAbsence) {
+            eventPublisher.publishEvent(UserSessionStartedEvent(user.id))
+        }
+
+        return longAbsence
     }
 }

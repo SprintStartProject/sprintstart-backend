@@ -1,20 +1,22 @@
 package com.sprintstart.sprintstartbackend.ingestion.model.mapper
 
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.commits.GithubCommitFetchedEvent
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.files.GithubFileFetchedEvent
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.issues.GithubIssueFetchedEvent
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.org.GithubOrgMetadataFetchedEvent
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.org.GithubOrgMetadataMember
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.org.GithubOrgMetadataTeam
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.org.GithubOrgMetadataTeamMember
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.pullrequests.GithubPullRequestComment
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.pullrequests.GithubPullRequestFetchedEvent
-import com.sprintstart.sprintstartbackend.connectors.github.external.events.pullrequests.GithubPullRequestReview
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.commits.GithubCommitFetchedEvent
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.files.GithubFileFetchedEvent
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.issues.GithubIssueFetchedEvent
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.org.GithubOrgMetadataFetchedEvent
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.org.GithubOrgMetadataMember
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.org.GithubOrgMetadataTeam
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.org.GithubOrgMetadataTeamMember
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.pullrequests.GithubPullRequestComment
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.pullrequests.GithubPullRequestFetchedEvent
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.pullrequests.GithubPullRequestFiles
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.events.pullrequests.GithubPullRequestReview
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.GithubArtifactMetadata
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.GithubOrgMetadataArtifactMetadata
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.ArtifactType
 import com.sprintstart.sprintstartbackend.ingestion.util.sha256
+import com.sprintstart.sprintstartbackend.shared.git.CommitFiles
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -81,9 +83,11 @@ class GithubArtifactMapperTest {
             repositoryOwner = "owner",
             repositoryName = "repo",
             author = "alice",
+            authorEmail = "alice@example.com",
             date = Instant.parse("2024-01-01T00:00:00Z"),
             sha = "abc123",
             msg = message,
+            files = CommitFiles.Listed(emptyList()),
         )
 
         val result = mapper.toCommand(event)
@@ -166,9 +170,11 @@ class GithubArtifactMapperTest {
             repositoryOwner = "owner",
             repositoryName = "repo",
             author = "Ada Lovelace",
+            authorEmail = "ada@example.com",
             date = Instant.parse("2024-01-01T00:00:00Z"),
             sha = "abc123",
             msg = "fix: something",
+            files = CommitFiles.Listed(emptyList()),
         )
 
         // `git log --pretty=%an` yields a display name, not an account -- storing it as a login
@@ -221,6 +227,7 @@ class GithubArtifactMapperTest {
             reviews = null,
             comments = null,
             reviewThreads = null,
+            files = GithubPullRequestFiles.Listed(emptyList()),
         )
 
         val result = mapper.toCommand(event)
@@ -361,6 +368,62 @@ class GithubArtifactMapperTest {
         assertThat(result.firstResponseAtSource).isNull()
     }
 
+    @Test
+    fun `toCommand counts change requests from reviewers other than the author, whatever the case`() {
+        val result = mapper.toCommand(
+            pullRequestEvent(
+                reviews = listOf(
+                    review(author = "carol", state = "CHANGES_REQUESTED"),
+                    review(author = "dave", state = "changes_requested"),
+                    review(author = "BOB", state = "CHANGES_REQUESTED"),
+                    review(author = "erin", state = "APPROVED"),
+                ),
+            ),
+        )
+
+        assertThat(result.changesRequestedCount).isEqualTo(2)
+    }
+
+    @Test
+    fun `toCommand counts no change requests when there are no reviews`() {
+        assertThat(mapper.toCommand(pullRequestEvent(reviews = null)).changesRequestedCount).isZero()
+    }
+
+    @Test
+    fun `toCommand takes the earliest response among several and ignores the author's reviews`() {
+        val result = mapper.toCommand(
+            pullRequestEvent(
+                reviews = listOf(
+                    review(author = "BOB", state = "COMMENTED", submittedAt = "2024-01-02T01:00:00Z"),
+                    review(author = "carol", state = "APPROVED", submittedAt = "2024-01-05T00:00:00Z"),
+                    review(author = "dave", state = "APPROVED", submittedAt = "2024-01-04T00:00:00Z"),
+                ),
+                comments = listOf(
+                    GithubPullRequestComment(body = "late", author = "erin", createdAt = "2024-01-06T00:00:00Z"),
+                ),
+            ),
+        )
+
+        assertThat(result.firstResponseAtSource).isEqualTo(Instant.parse("2024-01-04T00:00:00Z"))
+    }
+
+    @Test
+    fun `toCommand skips a timestamp it cannot parse and uses the next response`() {
+        val result = mapper.toCommand(
+            pullRequestEvent(
+                reviews = listOf(review(author = "carol", state = "APPROVED", submittedAt = "not-a-timestamp")),
+                comments = listOf(
+                    GithubPullRequestComment(body = "hi", author = "dave", createdAt = "2024-01-03T00:00:00Z"),
+                ),
+            ),
+        )
+
+        assertThat(result.firstResponseAtSource).isEqualTo(Instant.parse("2024-01-03T00:00:00Z"))
+    }
+
+    private fun review(author: String?, state: String, submittedAt: String? = "2024-01-04T00:00:00Z") =
+        GithubPullRequestReview(body = "text", state = state, author = author, submittedAt = submittedAt)
+
     private fun pullRequestEvent(
         state: String = "OPEN",
         mergedAt: String? = null,
@@ -383,5 +446,6 @@ class GithubArtifactMapperTest {
         reviews = reviews,
         comments = comments,
         reviewThreads = null,
+        files = GithubPullRequestFiles.Listed(emptyList()),
     )
 }

@@ -1,11 +1,11 @@
 package com.sprintstart.sprintstartbackend.user.service
 
-import com.sprintstart.sprintstartbackend.config.KeycloakRoleMapper
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
 import com.sprintstart.sprintstartbackend.user.external.enums.GithubLoginSource
 import com.sprintstart.sprintstartbackend.user.external.enums.Role
 import com.sprintstart.sprintstartbackend.user.external.events.UserCreatedEvent
 import com.sprintstart.sprintstartbackend.user.external.events.UserDeletedEvent
+import com.sprintstart.sprintstartbackend.user.external.security.KeycloakRoleMapper
 import com.sprintstart.sprintstartbackend.user.model.entity.User
 import com.sprintstart.sprintstartbackend.user.model.mapper.toGetResponse
 import com.sprintstart.sprintstartbackend.user.model.request.user.PatchMeRequest
@@ -14,6 +14,7 @@ import com.sprintstart.sprintstartbackend.user.model.request.user.UpdateUserEnab
 import com.sprintstart.sprintstartbackend.user.model.response.project.MyProjectResponse
 import com.sprintstart.sprintstartbackend.user.model.response.user.DeleteUserResponse
 import com.sprintstart.sprintstartbackend.user.model.response.user.GetUserResponse
+import com.sprintstart.sprintstartbackend.user.repository.DashboardLayoutRepository
 import com.sprintstart.sprintstartbackend.user.repository.ProjectRepository
 import com.sprintstart.sprintstartbackend.user.repository.UserRepository
 import org.springframework.context.ApplicationEventPublisher
@@ -38,6 +39,7 @@ class UserService(
     private val keycloakAdminClient: KeycloakAdminClient,
     private val githubLoginService: GithubLoginService,
     private val jiraDisplayNameService: JiraDisplayNameService,
+    private val dashboardLayoutRepository: DashboardLayoutRepository,
 ) {
     /**
      * Returns all persisted users.
@@ -75,10 +77,8 @@ class UserService(
             savedUser
         }
 
-        // Keycloak is authoritative for permission groups. Without this the local
-        // projection only ever tracks roles that arrived via a REALM_ROLE_MAPPING
-        // event, so a user created any other way (realm import, admin console while
-        // the backend was down) stays USER forever and loses every PM/HR/admin route.
+        // Keycloak is authoritative for permission groups; a user created outside a role-mapping event would
+        // otherwise stay USER forever.
         if (tokenRoles.isNotEmpty() && tokenRoles != user.roles) {
             user.roles.retainAll(tokenRoles)
             user.roles.addAll(tokenRoles)
@@ -224,6 +224,7 @@ class UserService(
 
         keycloakAdminClient.deleteUser(authId)
         projectRepository.clearManagerForUser(id)
+        dashboardLayoutRepository.deleteByUserId(id)
         userRepository.deleteRolesByUserId(id)
         userRepository.deleteProjectionById(id)
         // What other modules recorded about this person is theirs to erase; only they know what

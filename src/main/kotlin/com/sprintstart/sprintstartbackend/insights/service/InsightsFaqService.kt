@@ -1,8 +1,5 @@
 package com.sprintstart.sprintstartbackend.insights.service
 
-import com.sprintstart.sprintstartbackend.ApplicationConfig
-import com.sprintstart.sprintstartbackend.chat.external.ChatQuestion
-import com.sprintstart.sprintstartbackend.chat.external.ChatQuestionApi
 import com.sprintstart.sprintstartbackend.insights.InsightsAiClient
 import com.sprintstart.sprintstartbackend.insights.model.ai.AiFaqGroup
 import com.sprintstart.sprintstartbackend.insights.model.ai.AiFaqGroupingRequest
@@ -17,7 +14,11 @@ import com.sprintstart.sprintstartbackend.insights.model.exceptions.InsightsAiEx
 import com.sprintstart.sprintstartbackend.insights.model.mapper.AiFaqGroupMapper
 import com.sprintstart.sprintstartbackend.insights.model.mapper.FaqResponseMapper
 import com.sprintstart.sprintstartbackend.insights.repository.FaqGroupRepository
+import com.sprintstart.sprintstartbackend.knowledge.external.AskedQuestion
+import com.sprintstart.sprintstartbackend.knowledge.external.QuestionLogApi
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
+import com.sprintstart.sprintstartbackend.shared.config.ApplicationConfig
+import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -42,19 +43,15 @@ import java.util.UUID
 class InsightsFaqService(
     private val faqGroupRepository: FaqGroupRepository,
     private val insightsAiClient: InsightsAiClient,
-    private val chatQuestionApi: ChatQuestionApi,
+    private val questionLog: QuestionLogApi,
     private val aiFaqGroupMapper: AiFaqGroupMapper,
     private val faqResponseMapper: FaqResponseMapper,
     private val faqTrendCalculator: FaqTrendCalculator,
     private val applicationConfig: ApplicationConfig,
     transactionManager: PlatformTransactionManager,
 ) {
-    // The cache swap below deletes and re-saves in one go. Derived delete queries carry no
-    // transaction of their own — unlike the inherited deleteAll() — so without this the delete
-    // threw TransactionRequiredException as soon as there was anything to delete, which is why
-    // the first refresh of a project appeared to work and every later one failed. Wrapping both
-    // also makes the swap atomic: a failure in between would otherwise leave the panel empty.
-    // @Transactional cannot be used here, the method is suspend.
+    // The cache swap deletes and re-saves in one transaction: derived delete queries carry none of their own,
+    // and the swap must be atomic. @Transactional does not apply to suspend functions.
     private val txTemplate = TransactionTemplate(transactionManager)
 
     /**
@@ -68,7 +65,7 @@ class InsightsFaqService(
             faqTrendCalculator.statsByGroup(projectId),
             // Counted rather than loaded: this only tells the client how much material a rebuild
             // would work on, so a PM can judge the scope before triggering one.
-            questionCount = chatQuestionApi.countUserQuestionsForProject(projectId).toInt(),
+            questionCount = questionLog.countFor(ProjectId(projectId)).toInt(),
         )
     }
 
@@ -104,14 +101,14 @@ class InsightsFaqService(
         val now = Instant.now()
 
         return FaqRebuildPreviewResponse(
-            totalQuestionCount = chatQuestionApi.countUserQuestionsForProject(projectId).toInt(),
+            totalQuestionCount = questionLog.countFor(ProjectId(projectId)).toInt(),
             rebuildQuestionLimit = limit,
             windows = windowsInDays.map { days ->
                 val scope = FaqRebuildScope(sinceDays = days)
                 FaqRebuildWindowResponse(
                     sinceDays = days,
-                    questionCount = chatQuestionApi
-                        .countUserQuestionsForProject(projectId, scope.notBefore(now))
+                    questionCount = questionLog
+                        .countFor(ProjectId(projectId), scope.notBefore(now))
                         .coerceAtMost(limit.toLong())
                         .toInt(),
                 )
@@ -169,15 +166,15 @@ class InsightsFaqService(
      * Chronological order is restored afterwards because the AI service treats a cluster's first
      * member as its representative, and the oldest phrasing is the more established one.
      */
-    private fun questionsForRebuild(projectId: UUID, scope: FaqRebuildScope): List<ChatQuestion> {
+    private fun questionsForRebuild(projectId: UUID, scope: FaqRebuildScope): List<AskedQuestion> {
         val notBefore = scope.notBefore()
         val limit = minOf(
             scope.questionLimit ?: Int.MAX_VALUE,
             applicationConfig.insights.faq.rebuildQuestionLimit,
         )
 
-        return chatQuestionApi
-            .getUserQuestionsForProject(projectId)
+        return questionLog
+            .questionsFor(ProjectId(projectId))
             .filter { notBefore == null || !it.askedAt.isBefore(notBefore) }
             .sortedByDescending { it.askedAt }
             .take(limit)

@@ -1,7 +1,6 @@
 package com.sprintstart.sprintstartbackend.ingestion.service
 
 import com.sprintstart.sprintstartbackend.ingestion.ArtifactIngestionClient
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.ArtifactSourceRef
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.ArtifactProjectsAiSyncRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.ArtifactProjectsAiResponse
@@ -11,8 +10,9 @@ import com.sprintstart.sprintstartbackend.ingestion.model.entity.Artifact
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.ArtifactType
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRun
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRunStatus
+import com.sprintstart.sprintstartbackend.ingestion.model.exceptions.IngestionResponseException
 import com.sprintstart.sprintstartbackend.ingestion.repository.ArtifactProjectRepository
-import com.sprintstart.sprintstartbackend.upload.model.exceptions.IngestionResponseException
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -118,6 +118,40 @@ class ArtifactProjectServiceTest {
 
         service.applyProjectLink(
             ArtifactSourceRef.JiraInstance("https://acme.atlassian.net"),
+            newProject,
+            linked = true,
+        )
+
+        assertThat(artifact.projectIds).containsExactlyInAnyOrder(existingProject, newProject)
+    }
+
+    @Test
+    fun `a Notion connection resolves only the pages it produced`() = runTest {
+        val connectionId = UUID.randomUUID()
+        val artifact = artifact(existingProject)
+        every { artifactProjectRepository.findAllNotionPagesByConnectionId(connectionId) } returns listOf(artifact)
+        coEvery { artifactIngestionClient.syncProjectMemberships(any()) } returns succeeded(artifact.id)
+
+        service.applyProjectLink(
+            ArtifactSourceRef.NotionConnection(connectionId),
+            newProject,
+            linked = false,
+        )
+
+        assertThat(artifact.projectIds).containsExactly(existingProject)
+        verify(exactly = 1) { artifactProjectRepository.findAllNotionPagesByConnectionId(connectionId) }
+    }
+
+    @Test
+    fun `a workspace source resolves its single metadata artifact`() = runTest {
+        val artifact = artifact(existingProject)
+        every {
+            artifactProjectRepository.findBySourceId("bitbucket:sprintstart:ORG_METADATA")
+        } returns artifact
+        coEvery { artifactIngestionClient.syncProjectMemberships(any()) } returns succeeded(artifact.id)
+
+        service.applyProjectLink(
+            ArtifactSourceRef.BitbucketWorkspace("sprintstart"),
             newProject,
             linked = true,
         )

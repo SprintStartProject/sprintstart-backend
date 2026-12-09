@@ -6,14 +6,16 @@ import com.sprintstart.sprintstartbackend.connectors.atlassian.external.Atlassia
 import com.sprintstart.sprintstartbackend.connectors.atlassian.model.exception.AtlassianCredentialNotFoundException
 import com.sprintstart.sprintstartbackend.connectors.jira.JiraClient
 import com.sprintstart.sprintstartbackend.connectors.jira.external.events.issues.JiraIssueFetchedEvent
+import com.sprintstart.sprintstartbackend.connectors.jira.external.events.issues.JiraIssueResponse
 import com.sprintstart.sprintstartbackend.connectors.jira.external.events.issues.JiraResourceFetchingCompleteEvent
 import com.sprintstart.sprintstartbackend.connectors.jira.external.events.issues.JiraResourceFetchingFailedEvent
-import com.sprintstart.sprintstartbackend.connectors.jira.model.api.response.JiraIssueResponse
 import com.sprintstart.sprintstartbackend.connectors.jira.model.entity.JiraInstance
 import com.sprintstart.sprintstartbackend.connectors.jira.model.entity.JiraIssue
 import com.sprintstart.sprintstartbackend.connectors.jira.repository.JiraInstanceRepository
 import com.sprintstart.sprintstartbackend.connectors.jira.repository.JiraIssueRepository
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
+import com.sprintstart.sprintstartbackend.shared.failure.reportingFailure
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.springframework.context.ApplicationEventPublisher
@@ -30,6 +32,7 @@ internal class JiraIssueService(
     private val atlassianCredentialApi: AtlassianCredentialApi,
     private val issueRepository: JiraIssueRepository,
     private val eventPublisher: ApplicationEventPublisher,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val jqlDateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
@@ -92,7 +95,7 @@ internal class JiraIssueService(
      * @param transactionId A unique identifier for the transaction associated with the update-check process.
      */
     @Tracked("Fetching a Jira instance for updates without applying the updates")
-    suspend fun checkInstanceForUpdates(instance: JiraInstance, transactionId: UUID) = withContext(Dispatchers.IO) {
+    suspend fun checkInstanceForUpdates(instance: JiraInstance, transactionId: UUID) = withContext(ioDispatcher) {
         instance.status = ConnectionState.UPDATING
         instanceRepository.save(instance)
 
@@ -113,19 +116,25 @@ internal class JiraIssueService(
      *
      * This method changes the status of the instance to UPDATING during the process of fetching
      * and processing updates. Once the updates are completed, the instance status is set to UP_TO_DATE.
+     * An update that fails settles the status to FAILED instead of leaving it on UPDATING.
      *
      * @param instance The Jira instance to be updated.
      * @param transactionId A unique identifier for the ongoing transaction.
      */
     @Tracked("Fetching & applying updates to a Jira instance")
-    suspend fun updateInstance(instance: JiraInstance, transactionId: UUID) = withContext(Dispatchers.IO) {
+    suspend fun updateInstance(instance: JiraInstance, transactionId: UUID) = withContext(ioDispatcher) {
         instance.status = ConnectionState.UPDATING
         instanceRepository.save(instance)
 
-        val newAndUpdatedIssues = fetchNewAndUpdatedIssues(instance.instanceUrl, transactionId)
+        reportingFailure(onFailure = {
+            instance.status = ConnectionState.FAILED
+            instanceRepository.save(instance)
+        }) {
+            val newAndUpdatedIssues = fetchNewAndUpdatedIssues(instance.instanceUrl, transactionId)
 
-        if (newAndUpdatedIssues.isNotEmpty()) {
-            processAndIngestIssues(instance, newAndUpdatedIssues, transactionId)
+            if (newAndUpdatedIssues.isNotEmpty()) {
+                processAndIngestIssues(instance, newAndUpdatedIssues, transactionId)
+            }
         }
 
         instance.status = ConnectionState.UP_TO_DATE
@@ -145,9 +154,8 @@ internal class JiraIssueService(
         instanceUrl: String,
         transactionId: UUID,
     ): List<JiraIssueResponse> {
-        // Eagerly fetch the lazy collections: this runs on a background coroutine with no
-        // Hibernate session, so reading jiraProjectKeys below on a detached instance would throw
-        // LazyInitializationException.
+        // The collections are fetched eagerly: this runs on a background coroutine without a Hibernate
+        // session.
         val instance = instanceRepository.findByInstanceUrlWithCollections(instanceUrl) ?: return emptyList()
         val credentials = fetchCredentials(
             instance.updateCredentialAuthId,
@@ -162,7 +170,7 @@ internal class JiraIssueService(
             append("OR updated >= \"${formatJqlDate(instance.lastUpdate)}\") ")
         }
 
-        return fetchIssues(instanceUrl, credentials, jql, transactionId) ?: emptyList()
+        return fetchIssues(instanceUrl, credentials, jql, transactionId).orEmpty()
     }
 
     /**
@@ -180,13 +188,12 @@ internal class JiraIssueService(
         credentials: AtlassianCredentialSecret,
         jql: String,
         transactionId: UUID,
-    ): List<JiraIssueResponse>? = try {
-        jiraClient.searchIssues(instanceUrl, credentials, jql)
-    } catch (e: Exception) {
+    ): List<JiraIssueResponse>? = reportingFailure(onFailure = { e ->
         eventPublisher.publishEvent(
             JiraResourceFetchingFailedEvent(transactionId, e.message ?: "Unknown error", instanceUrl),
         )
-        throw e
+    }) {
+        jiraClient.searchIssues(instanceUrl, credentials, jql)
     }
 
     /**
@@ -219,6 +226,11 @@ internal class JiraIssueService(
      * `JiraIssueFetchedEvent` with a proper per-issue source URL and the instance's
      * project associations. The artifact provider service handles update-in-place logic.
      *
+     * Publishing an issue runs the persistence listener synchronously, so a failure while storing
+     * one surfaces here. It is reported as a [JiraResourceFetchingFailedEvent] and rethrown: the
+     * ingestion run is only finalized by a terminal event, so letting it escape silently would leave
+     * the run waiting for one forever.
+     *
      * @param instance The Jira instance to which the issues belong.
      * @param issues The list of Jira issues to be processed and ingested.
      * @param transactionId The unique identifier for the transaction during which the issues are processed.
@@ -228,22 +240,28 @@ internal class JiraIssueService(
         issues: List<JiraIssueResponse>,
         transactionId: UUID,
     ) {
-        for (issue in issues) {
-            val issueEntity = JiraIssue(issue.id, instance)
-            issueRepository.save(issueEntity)
-
-            val sourceUrl = "${instance.instanceUrl}/browse/${issue.key}"
-
+        reportingFailure(onFailure = { e ->
             eventPublisher.publishEvent(
-                JiraIssueFetchedEvent(
-                    transactionId = transactionId,
-                    instanceId = instance.instanceUrl,
-                    instanceUrl = instance.instanceUrl,
-                    sourceUrl = sourceUrl,
-                    issue = issue,
-                    projectIds = instance.projectIds,
-                ),
+                JiraResourceFetchingFailedEvent(transactionId, e.message ?: "Unknown error", instance.instanceUrl),
             )
+        }) {
+            for (issue in issues) {
+                val issueEntity = JiraIssue(issue.id, instance)
+                issueRepository.save(issueEntity)
+
+                val sourceUrl = "${instance.instanceUrl}/browse/${issue.key}"
+
+                eventPublisher.publishEvent(
+                    JiraIssueFetchedEvent(
+                        transactionId = transactionId,
+                        instanceId = instance.instanceUrl,
+                        instanceUrl = instance.instanceUrl,
+                        sourceUrl = sourceUrl,
+                        issue = issue,
+                        projectIds = instance.projectIds,
+                    ),
+                )
+            }
         }
     }
 

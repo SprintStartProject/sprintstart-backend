@@ -1,7 +1,6 @@
 package com.sprintstart.sprintstartbackend.ingestion.service
 
 import com.sprintstart.sprintstartbackend.ingestion.external.ArtifactIngestionApi
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
 import com.sprintstart.sprintstartbackend.ingestion.external.model.dto.ArtifactDto
 import com.sprintstart.sprintstartbackend.ingestion.external.model.dto.AssignedIssue
 import com.sprintstart.sprintstartbackend.ingestion.external.model.dto.AuthoredArtifact
@@ -16,6 +15,8 @@ import com.sprintstart.sprintstartbackend.ingestion.model.entity.ArtifactType
 import com.sprintstart.sprintstartbackend.ingestion.model.mapper.ArtifactMetadataJsonMapper
 import com.sprintstart.sprintstartbackend.ingestion.repository.ArtifactRepository
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
+import com.sprintstart.sprintstartbackend.shared.ids.SourceId
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import org.springframework.data.repository.findByIdOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -96,10 +97,13 @@ internal class ArtifactIngestionApiService(
                     state = it.state,
                     changesRequestedCount = it.changesRequestedCount,
                     repositoryFullName = (
-                        artifactMetadataJsonMapper.fromJson(it.metadata) as? GithubArtifactMetadata
+                        artifactMetadataJsonMapper.fromJson(
+                            it.metadata,
+                            it.sourceSystem,
+                            it.artifactType,
+                        ) as? GithubArtifactMetadata
                     )?.repositoryFullName,
-                    // Source ids are `github:owner/name:PULL_REQUEST:<number>`, so the number is
-                    // already in the identifier and needs no extra lookup.
+                    // Source ids end in the pull request number (`github:owner/name:PULL_REQUEST:<number>`).
                     number = it.sourceId.substringAfterLast(':').toIntOrNull(),
                     title = it.title,
                     sourceUrl = it.sourceUrl,
@@ -112,7 +116,11 @@ internal class ArtifactIngestionApiService(
         return artifactRepository
             .findAllByProjectIdAndAuthorLogin(projectId, authorLogin.lowercase())
             .map { artifact ->
-                val metadata = artifactMetadataJsonMapper.fromJson(artifact.metadata)
+                val metadata = artifactMetadataJsonMapper.fromJson(
+                    artifact.metadata,
+                    artifact.sourceSystem,
+                    artifact.artifactType,
+                )
                 AuthoredArtifact(
                     artifactType = artifact.artifactType.name,
                     repositoryFullName = (metadata as? GithubArtifactMetadata)?.repositoryFullName,
@@ -126,7 +134,13 @@ internal class ArtifactIngestionApiService(
         return artifactRepository
             .findAllByProjectIdAndArtifactType(projectId, ArtifactType.PULL_REQUEST)
             .groupBy {
-                (artifactMetadataJsonMapper.fromJson(it.metadata) as? GithubArtifactMetadata)?.repositoryFullName
+                (
+                    artifactMetadataJsonMapper.fromJson(
+                        it.metadata,
+                        it.sourceSystem,
+                        it.artifactType,
+                    ) as? GithubArtifactMetadata
+                )?.repositoryFullName
             }.mapNotNull { (repository, pullRequests) ->
                 if (repository == null) return@mapNotNull null
                 // A pull request that was merged without a recorded response still got attention,
@@ -149,17 +163,16 @@ internal class ArtifactIngestionApiService(
     override fun getOpenIssues(projectId: UUID): List<IngestedIssue> {
         return artifactRepository
             .findAllByProjectIdAndArtifactType(projectId, ArtifactType.ISSUE)
-            // Only a definite "OPEN" qualifies. A row whose state was never captured is unknown,
-            // and offering an issue that may already be finished costs a hire more than not
-            // offering one that is fine -- the same direction mining chooses.
+            // Only a definite "OPEN": offering an issue that may be finished costs a hire more than skipping
+            // one that is fine.
             .filter { OPEN_STATE.equals(it.state, ignoreCase = true) }
             .map { it.toIngestedIssue() }
     }
 
     @Transactional(readOnly = true)
     @Tracked("Retrieving one ingested issue by source id")
-    override fun getIssue(sourceId: String): IngestedIssue? {
-        val artifact = artifactRepository.findBySourceId(sourceId) ?: return null
+    override fun getIssue(sourceId: SourceId): IngestedIssue? {
+        val artifact = artifactRepository.findBySourceId(sourceId.value) ?: return null
         if (artifact.artifactType != ArtifactType.ISSUE) return null
         return artifact.toIngestedIssue()
     }
@@ -188,8 +201,8 @@ internal class ArtifactIngestionApiService(
         )
 
     @Transactional(readOnly = true)
-    override fun getTaskSource(sourceId: String): TaskSourceArtifact? {
-        val artifact = artifactRepository.findBySourceId(sourceId) ?: return null
+    override fun getTaskSource(sourceId: SourceId): TaskSourceArtifact? {
+        val artifact = artifactRepository.findBySourceId(sourceId.value) ?: return null
         return TaskSourceArtifact(
             title = artifact.title,
             body = artifact.content,

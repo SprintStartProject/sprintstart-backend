@@ -1,9 +1,10 @@
 package com.sprintstart.sprintstartbackend.ingestion.service
 
 import com.sprintstart.sprintstartbackend.connectors.confluence.external.ConfluenceConnectionApi
-import com.sprintstart.sprintstartbackend.connectors.github.external.GithubRepositoryApi
+import com.sprintstart.sprintstartbackend.connectors.git.bitbucket.external.BitbucketRepositoryApi
+import com.sprintstart.sprintstartbackend.connectors.git.github.external.GithubRepositoryApi
 import com.sprintstart.sprintstartbackend.connectors.jira.external.JiraInstanceApi
-import com.sprintstart.sprintstartbackend.ingestion.external.model.SourceSystem
+import com.sprintstart.sprintstartbackend.connectors.notion.external.NotionConnectionApi
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.IngestionRunPageResponse
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.IngestionRunResponse
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.PageMetadata
@@ -11,6 +12,7 @@ import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRun
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRunStatus
 import com.sprintstart.sprintstartbackend.ingestion.repository.IngestionRunRepository
 import com.sprintstart.sprintstartbackend.shared.annotations.Tracked
+import com.sprintstart.sprintstartbackend.shared.model.SourceSystem
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.Predicate
 import jakarta.persistence.criteria.Root
@@ -36,8 +38,10 @@ import java.util.UUID
 class IngestionRunService(
     private val ingestionRunRepository: IngestionRunRepository,
     private val githubRepositoryApi: GithubRepositoryApi,
+    private val bitbucketRepositoryApi: BitbucketRepositoryApi,
     private val jiraInstanceApi: JiraInstanceApi,
     private val confluenceConnectionApi: ConfluenceConnectionApi,
+    private val notionConnectionApi: NotionConnectionApi,
 ) {
     /**
      * Returns the newest ingestion runs first.
@@ -77,11 +81,11 @@ class IngestionRunService(
      *
      * @param page 1-based page index.
      * @param size Page size.
-     * @param sourceSystem Optional source-system filter (e.g. GITHUB, JIRA).
-     * @param repositoryId Optional GitHub repository filter.
+     * @param sourceSystem Optional source-system filter (e.g. GITHUB, BITBUCKET, JIRA, NOTION).
+     * @param repositoryId Optional GitHub or Bitbucket repository filter.
      * @param sourceRef Optional connector-neutral source reference filter (for Jira the instance URL).
-     * @param projectId Optional project filter, resolved via the project's connected repositories,
-     * Jira instances, Confluence connections, and uploaded artifacts.
+     * @param projectId Optional project filter, resolved via the project's connected GitHub and
+     * Bitbucket repositories, Jira instances, Confluence and Notion connections, and uploaded artifacts.
      * @param status Optional run-status filter.
      * @param since Optional lower bound (inclusive) on the run start time.
      * @return One page of runs together with pagination metadata.
@@ -132,16 +136,18 @@ class IngestionRunService(
         )
     }
 
-    private fun buildProjectPredicate(
+    private fun sourceMatches(
         root: Root<IngestionRun>,
         cb: CriteriaBuilder,
-        projectId: UUID,
-        projectSources: ProjectSources?,
-    ): Predicate {
-        val sources = projectSources ?: resolveProjectSources(projectId)
-        val matches = buildList {
+        project: UUID,
+        sources: ProjectSources,
+    ): List<Predicate> =
+        buildList {
             if (sources.repositoryIds.isNotEmpty()) {
                 add(sourceInstanceIdPredicate(root, cb, SourceSystem.GITHUB, sources.repositoryIds))
+            }
+            if (sources.bitbucketRepositoryIds.isNotEmpty()) {
+                add(sourceInstanceIdPredicate(root, cb, SourceSystem.BITBUCKET, sources.bitbucketRepositoryIds))
             }
             if (sources.jiraRefs.isNotEmpty()) {
                 add(
@@ -154,13 +160,25 @@ class IngestionRunService(
             if (sources.confluenceConnectionIds.isNotEmpty()) {
                 add(sourceInstanceIdPredicate(root, cb, SourceSystem.CONFLUENCE, sources.confluenceConnectionIds))
             }
+            if (sources.notionConnectionIds.isNotEmpty()) {
+                add(sourceInstanceIdPredicate(root, cb, SourceSystem.NOTION, sources.notionConnectionIds))
+            }
             add(
                 cb.and(
                     cb.equal(root.get<SourceSystem>("sourceSystem"), SourceSystem.UPLOAD),
-                    cb.equal(root.get<UUID>("sourceInstanceId"), projectId),
+                    cb.equal(root.get<UUID>("sourceInstanceId"), project),
                 ),
             )
         }
+
+    private fun buildProjectPredicate(
+        root: Root<IngestionRun>,
+        cb: CriteriaBuilder,
+        projectId: UUID,
+        projectSources: ProjectSources?,
+    ): Predicate {
+        val sources = projectSources ?: resolveProjectSources(projectId)
+        val matches = sourceMatches(root, cb, projectId, sources)
         return when (matches.size) {
             0 -> cb.disjunction()
             1 -> matches.single()
@@ -171,8 +189,10 @@ class IngestionRunService(
     private fun resolveProjectSources(projectId: UUID): ProjectSources =
         ProjectSources(
             repositoryIds = githubRepositoryApi.getRepositoryIdsByProject(projectId),
+            bitbucketRepositoryIds = bitbucketRepositoryApi.getRepositoryIdsByProject(projectId),
             jiraRefs = jiraInstanceApi.getInstanceRefsByProject(projectId),
             confluenceConnectionIds = confluenceConnectionApi.getConnectionIdsByProject(projectId),
+            notionConnectionIds = notionConnectionApi.getConnectionIdsByProject(projectId),
         )
 
     private fun sourceInstanceIdPredicate(
@@ -189,8 +209,10 @@ class IngestionRunService(
 
     private data class ProjectSources(
         val repositoryIds: List<UUID>,
+        val bitbucketRepositoryIds: List<UUID>,
         val jiraRefs: List<String>,
         val confluenceConnectionIds: List<UUID>,
+        val notionConnectionIds: List<UUID>,
     )
 }
 
@@ -203,13 +225,13 @@ class IngestionRunService(
  * frontend while the entity stays abstract across connectors.
  */
 internal fun IngestionRun.toResponse(): IngestionRunResponse {
-    val isGithub = sourceSystem == SourceSystem.GITHUB && sourceInstanceRef != null
+    val repository = sourceInstanceRef.takeIf { sourceSystem == SourceSystem.GITHUB }
     return IngestionRunResponse(
         runId = id,
         sourceSystem = sourceSystem,
         sourceId = sourceInstanceRef,
-        owner = if (isGithub) sourceInstanceRef!!.substringBefore("/") else null,
-        name = if (isGithub) sourceInstanceRef!!.substringAfter("/") else null,
+        owner = repository?.substringBefore("/"),
+        name = repository?.substringAfter("/"),
         repositoryId = sourceInstanceId,
         startedAt = startedAt,
         finishedAt = finishedAt,
