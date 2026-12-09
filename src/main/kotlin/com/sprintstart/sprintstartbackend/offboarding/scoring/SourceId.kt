@@ -19,5 +19,11 @@ value class SourceId(
 
         /** The pull requests a person reviewed, per file. */
         val REVIEWS = SourceId("reviews")
+
+        /** The versions people saved of documentation pages. */
+        val PAGE_EDITS = SourceId("page-edits")
+
+        /** The people who worked on the tickets the commits of a file name. */
+        val TICKETS = SourceId("tickets")
     }
 }

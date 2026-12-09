@@ -7,6 +7,7 @@ import com.sprintstart.sprintstartbackend.ingestion.model.dto.ArtifactRelationsh
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.ArtifactRelationshipType
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.ArtifactSection
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.ConfluenceArtifactMetadata
+import com.sprintstart.sprintstartbackend.ingestion.model.dto.PageVersion
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.Artifact
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.ArtifactType
 import com.sprintstart.sprintstartbackend.ingestion.model.entity.IngestionRun
@@ -38,6 +39,7 @@ internal class ConfluenceArtifactItemPersistenceService(
     private val artifactRepository: ArtifactRepository,
     private val metadataJsonMapper: ArtifactMetadataJsonMapper,
     private val objectMapper: ObjectMapper,
+    private val pageEvidence: PageEvidenceService,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun persist(
@@ -52,18 +54,28 @@ internal class ConfluenceArtifactItemPersistenceService(
         val hash = contentHash(command, metadataJson)
         val existing = artifactRepository.findBySourceSystemAndSourceId(SourceSystem.CONFLUENCE, command.sourceId)
         if (existing == null) {
-            artifactRepository.saveAndFlush(command.toArtifact(projectId, run, metadataJson, hash))
+            val created = artifactRepository.saveAndFlush(command.toArtifact(projectId, run, metadataJson, hash))
             run.ingestedCount++
+            recordEvidence(created, null, command)
             return ConfluenceArtifactItemPersistenceResult.CREATED
         }
+        val previousTitle = existing.title
         if (existing.hash == hash) {
+            recordEvidence(existing, previousTitle, command)
             return ConfluenceArtifactItemPersistenceResult.UNCHANGED
         }
 
         updateExisting(existing, command, projectId, run, metadataJson, hash)
         artifactRepository.flush()
         run.updatedCount++
+        recordEvidence(existing, previousTitle, command)
         return ConfluenceArtifactItemPersistenceResult.UPDATED
+    }
+
+    /** Evidence is recorded for an unchanged page too, so a history read for the first time is kept. */
+    private fun recordEvidence(page: Artifact, previousTitle: String?, command: ConfluencePageArtifactCommand) {
+        val versions = command.edits?.map { PageVersion(it.versionNumber, it.authorAccountId, it.editedAt) }
+        pageEvidence.record(page, "confluence:${command.metadata.spaceKey}", previousTitle, versions)
     }
 
     private fun updateExisting(
