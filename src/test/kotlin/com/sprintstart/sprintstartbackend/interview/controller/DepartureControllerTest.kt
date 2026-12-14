@@ -58,6 +58,7 @@ class DepartureControllerTest {
         memberId,
         "Hiro",
         lastDay,
+        17,
         DepartureStep.MARKED,
         Instant.parse("2026-12-14T09:00:00Z"),
     )

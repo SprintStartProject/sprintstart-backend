@@ -64,6 +64,25 @@ class DepartureServiceTest {
     }
 
     @Test
+    fun `the days left count from today to the last day by the server's clock`() {
+        theMembersAre(hiro)
+        val gone =
+            Departure(
+                UUID.randomUUID(),
+                project.value,
+                hiro.userId,
+                LocalDate.parse("2026-12-13"),
+                DepartureStep.MARKED,
+                now,
+                manager,
+            )
+        every { departures.findAllByProjectIdOrderByLastDayAscIdAsc(project.value) } returns
+            listOf(gone, departure(hiro))
+
+        assertThat(service.list(project).map { it.daysLeft }).containsExactly(-1L, 17L)
+    }
+
+    @Test
     fun `a member who has left the project is still listed`() {
         theMembersAre()
         every { departures.findAllByProjectIdOrderByLastDayAscIdAsc(project.value) } returns listOf(departure(hiro))
