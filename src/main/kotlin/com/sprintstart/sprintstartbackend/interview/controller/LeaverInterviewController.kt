@@ -1,10 +1,13 @@
 package com.sprintstart.sprintstartbackend.interview.controller
 
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyStreamEvent
+import com.sprintstart.sprintstartbackend.interview.agent.LeaverAgentInterview
 import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.request.ConfirmAnswerRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.SendInterviewMessageRequest
+import com.sprintstart.sprintstartbackend.interview.model.request.StartAgentRunRequest
+import com.sprintstart.sprintstartbackend.interview.model.response.AgentRunResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewSessionResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.MyInterviewResponse
@@ -40,6 +43,7 @@ class LeaverInterviewController(
     private val sessions: InterviewSessionService,
     private val chat: InterviewChatService,
     private val review: AnswerReviewService,
+    private val agentInterview: LeaverAgentInterview,
 ) {
     @Operation(
         summary = "My departure and interview",
@@ -174,4 +178,55 @@ class LeaverInterviewController(
         @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
         @PathVariable answerId: InterviewAnswerId,
     ): InterviewAnswerResponse = review.reject(AuthId(jwt.subject), answerId)
+
+    @Operation(
+        summary = "Let the interview ask my agent",
+        description = "Starts putting the interview's questions to the leaver's own AI agent, which the caller " +
+            "names by the address of its MCP endpoint. The agent's answers are recorded as proposed and count only " +
+            "once the leaver confirms them. The token is used for this run and never stored.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "202", description = "The agent is being interviewed"),
+            ApiResponse(responseCode = "400", description = "The address may not be called"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "404", description = "The caller has no such session"),
+            ApiResponse(responseCode = "409", description = "The session has ended or the agent is answering"),
+        ],
+    )
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @PostMapping("/sessions/{sessionId}/agent-run")
+    @PreAuthorize("hasRole('USER')")
+    fun startAgentRun(
+        @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable sessionId: InterviewSessionId,
+        @Valid @RequestBody body: StartAgentRunRequest,
+    ): AgentRunResponse {
+        val caller = AuthId(jwt.subject)
+        sessions.openSession(caller, sessionId)
+        agentInterview.start(caller, sessionId, body.toConnection())
+        return agentInterview.stateOf(sessionId)
+    }
+
+    @Operation(
+        summary = "Is my agent being interviewed",
+        description = "Whether the interview is putting questions to the leaver's agent, and why the last run " +
+            "stopped early.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "State returned"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "404", description = "The caller has no such session"),
+        ],
+    )
+    @GetMapping("/sessions/{sessionId}/agent-run")
+    @PreAuthorize("hasRole('USER')")
+    fun agentRun(
+        @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable sessionId: InterviewSessionId,
+    ): AgentRunResponse {
+        sessions.session(AuthId(jwt.subject), sessionId)
+        return agentInterview.stateOf(sessionId)
+    }
 }

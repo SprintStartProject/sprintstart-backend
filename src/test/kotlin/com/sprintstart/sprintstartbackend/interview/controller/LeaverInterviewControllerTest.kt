@@ -2,12 +2,15 @@ package com.sprintstart.sprintstartbackend.interview.controller
 
 import com.ninjasquad.springmockk.MockkBean
 import com.sprintstart.sprintstartbackend.config.SecurityConfig
+import com.sprintstart.sprintstartbackend.interview.agent.LeaverAgentConnection
+import com.sprintstart.sprintstartbackend.interview.agent.LeaverAgentInterview
 import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
+import com.sprintstart.sprintstartbackend.interview.model.response.AgentRunResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewMessageResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewProgressResponse
@@ -17,6 +20,7 @@ import com.sprintstart.sprintstartbackend.interview.service.InterviewChatService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewSessionService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import io.mockk.every
+import io.mockk.verify
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -26,6 +30,7 @@ import org.springframework.http.MediaType
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -47,6 +52,9 @@ class LeaverInterviewControllerTest {
 
     @MockkBean
     private lateinit var review: AnswerReviewService
+
+    @MockkBean
+    private lateinit var agentInterview: LeaverAgentInterview
 
     private val userJwt = jwt().jwt { it.subject("hiro-sub") }.authorities(SimpleGrantedAuthority("ROLE_USER"))
     private val sessionId = UUID.randomUUID()
@@ -132,6 +140,55 @@ class LeaverInterviewControllerTest {
             .perform(post("/api/v1/me/interview/answers/$answerId/reject").with(userJwt))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.status").value("REJECTED"))
+    }
+
+    @Test
+    fun `a leaver lets the interview ask their agent`() {
+        every { service.openSession(AuthId("hiro-sub"), InterviewSessionId(sessionId)) } returns
+            InterviewSessionId(sessionId)
+        every { agentInterview.start(any(), any(), any()) } returns Unit
+        every { agentInterview.stateOf(InterviewSessionId(sessionId)) } returns AgentRunResponse(running = true)
+
+        mockMvc
+            .perform(
+                post("/api/v1/me/interview/sessions/$sessionId/agent-run")
+                    .with(userJwt)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"url":"https://agent.example/mcp","token":"t","tool":""}"""),
+            ).andExpect(status().isAccepted)
+            .andExpect(jsonPath("$.running").value(true))
+
+        verify {
+            agentInterview.start(
+                AuthId("hiro-sub"),
+                InterviewSessionId(sessionId),
+                LeaverAgentConnection("https://agent.example/mcp", "t", LeaverAgentConnection.DEFAULT_TOOL),
+            )
+        }
+    }
+
+    @Test
+    fun `an agent address is required`() {
+        mockMvc
+            .perform(
+                post("/api/v1/me/interview/sessions/$sessionId/agent-run")
+                    .with(userJwt)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"url":" "}"""),
+            ).andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `a leaver reads whether their agent is being interviewed`() {
+        every { service.session(AuthId("hiro-sub"), InterviewSessionId(sessionId)) } returns session
+        every { agentInterview.stateOf(InterviewSessionId(sessionId)) } returns
+            AgentRunResponse(running = false, failure = "Your agent could not be asked")
+
+        mockMvc
+            .perform(get("/api/v1/me/interview/sessions/$sessionId/agent-run").with(userJwt))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.running").value(false))
+            .andExpect(jsonPath("$.failure").value("Your agent could not be asked"))
     }
 
     @Test
