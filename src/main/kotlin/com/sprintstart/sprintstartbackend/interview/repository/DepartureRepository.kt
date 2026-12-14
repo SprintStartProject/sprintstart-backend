@@ -11,6 +11,9 @@ interface DepartureRepository : JpaRepository<Departure, UUID> {
     /** One member's departure from a project, if they were marked. */
     fun findByProjectIdAndMemberId(projectId: UUID, memberId: UUID): Departure?
 
+    /** The departures of a member over all projects, the soonest last day first. */
+    fun findAllByMemberIdOrderByLastDayAscIdAsc(memberId: UUID): List<Departure>
+
     /** One departure, only when it belongs to the project. */
     fun findByIdAndProjectId(id: UUID, projectId: UUID): Departure?
 }

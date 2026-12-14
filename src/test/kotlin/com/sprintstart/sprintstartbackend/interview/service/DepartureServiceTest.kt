@@ -2,10 +2,13 @@ package com.sprintstart.sprintstartbackend.interview.service
 
 import com.sprintstart.sprintstartbackend.interview.model.DepartureId
 import com.sprintstart.sprintstartbackend.interview.model.entity.Departure
+import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
 import com.sprintstart.sprintstartbackend.interview.model.enums.DepartureStep
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.UpdateDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.repository.DepartureRepository
+import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import com.sprintstart.sprintstartbackend.user.external.ProjectMember
@@ -31,9 +34,10 @@ class DepartureServiceTest {
     private val project = ProjectId(UUID.randomUUID())
     private val now = Instant.parse("2026-12-14T09:00:00Z")
     private val departures = mockk<DepartureRepository>()
+    private val answers = mockk<InterviewAnswerRepository>()
     private val members = mockk<ProjectMembershipApi>()
     private val users = mockk<UserApi>()
-    private val service = DepartureService(departures, members, users, Clock.fixed(now, ZoneOffset.UTC))
+    private val service = DepartureService(departures, answers, members, users, Clock.fixed(now, ZoneOffset.UTC))
 
     private val hiro = member("Hiro")
     private val manager = UUID.randomUUID()
@@ -155,6 +159,38 @@ class DepartureServiceTest {
                 )
             },
         ).isEqualTo(HttpStatus.NOT_FOUND)
+    }
+
+    @Test
+    fun `the answers of a departure are read over all its sittings`() {
+        val stored = departure(hiro)
+        every { departures.findByIdAndProjectId(stored.id!!, project.value) } returns stored
+        every { answers.findAllByDeparture(stored.id!!) } returns
+            listOf(
+                InterviewAnswer(
+                    UUID.randomUUID(),
+                    UUID.randomUUID(),
+                    "a.kt:3",
+                    "Why 640?",
+                    "Contract",
+                    AnswerConfidence.SURE,
+                    null,
+                    now,
+                ),
+            )
+
+        val read = service.answers(project, DepartureId(stored.id!!))
+
+        assertThat(read.single().answer).isEqualTo("Contract")
+        assertThat(read.single().confidence).isEqualTo("sure")
+    }
+
+    @Test
+    fun `the answers of a departure of another project are not readable`() {
+        val id = UUID.randomUUID()
+        every { departures.findByIdAndProjectId(id, project.value) } returns null
+
+        assertThat(statusOf { service.answers(project, DepartureId(id)) }).isEqualTo(HttpStatus.NOT_FOUND)
     }
 
     private fun statusOf(call: () -> Unit): HttpStatus {

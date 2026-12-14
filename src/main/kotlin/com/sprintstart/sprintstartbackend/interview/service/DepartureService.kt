@@ -5,7 +5,9 @@ import com.sprintstart.sprintstartbackend.interview.model.entity.Departure
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.UpdateDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
+import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.repository.DepartureRepository
+import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import com.sprintstart.sprintstartbackend.user.external.ProjectMember
@@ -16,6 +18,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
 import java.time.Clock
+import com.sprintstart.sprintstartbackend.interview.model.mapper.toResponse as answerResponse
 
 /**
  * Which members of a project are leaving, and how far each departure has come.
@@ -26,6 +29,7 @@ import java.time.Clock
 @Service
 class DepartureService(
     private val departures: DepartureRepository,
+    private val answers: InterviewAnswerRepository,
     private val members: ProjectMembershipApi,
     private val users: UserApi,
     private val clock: Clock,
@@ -78,6 +82,18 @@ class DepartureService(
         request.step?.let { departure.step = it }
         val member = members.getProjectMembers(projectId.value).firstOrNull { it.userId == departure.memberId }
         return departure.toResponse(member)
+    }
+
+    /**
+     * What the leaver confirmed over all the sittings of their interview, without the conversation.
+     *
+     * @throws ResponseStatusException 404 if the project has no such departure.
+     */
+    @Transactional(readOnly = true)
+    fun answers(projectId: ProjectId, departureId: DepartureId): List<InterviewAnswerResponse> {
+        val departure = departures.findByIdAndProjectId(departureId.value, projectId.value)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No departure ${departureId.value} on this project")
+        return answers.findAllByDeparture(requireNotNull(departure.id)).map { it.answerResponse() }
     }
 
     private fun Departure.toResponse(member: ProjectMember?) =
