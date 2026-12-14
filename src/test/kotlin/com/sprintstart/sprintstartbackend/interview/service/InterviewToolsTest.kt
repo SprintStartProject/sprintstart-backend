@@ -5,6 +5,8 @@ import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.interview.repository.IssuedProbeRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.DepartureFile
@@ -66,7 +68,10 @@ class InterviewToolsTest {
             a.confidence,
             a.link,
             a.recordedAt,
-        )
+        ).also {
+            it.origin = a.origin
+            it.status = a.status
+        }
 
     @Test
     fun `the five tools of the interview prompt are offered, and only those`() {
@@ -196,6 +201,21 @@ class InterviewToolsTest {
 
         assertThat(saved.captured.probeRef).isNull()
         assertThat(saved.captured.link).isNull()
+    }
+
+    @Test
+    fun `what the leaver says is confirmed and what their agent says is only proposed`() = runTest {
+        val saved = mutableListOf<InterviewAnswer>()
+        every { answers.save(capture(saved)) } answers { withId(firstArg()) }
+        val byAgent = context.copy(origin = AnswerOrigin.AGENT)
+
+        tools.run(call("record_answer", "answer" to "A"), context)
+        tools.run(call("record_answer", "answer" to "A"), byAgent)
+
+        assertThat(saved.map { it.origin to it.status }).containsExactly(
+            AnswerOrigin.LEAVER to AnswerStatus.CONFIRMED,
+            AnswerOrigin.AGENT to AnswerStatus.PROPOSED,
+        )
     }
 
     @Test

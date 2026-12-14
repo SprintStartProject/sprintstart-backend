@@ -2,12 +2,17 @@ package com.sprintstart.sprintstartbackend.interview.controller
 
 import com.ninjasquad.springmockk.MockkBean
 import com.sprintstart.sprintstartbackend.config.SecurityConfig
+import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
+import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewMessageResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewProgressResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewSessionResponse
+import com.sprintstart.sprintstartbackend.interview.service.AnswerReviewService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewChatService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewSessionService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
@@ -17,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
+import org.springframework.http.MediaType
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt
 import org.springframework.test.web.servlet.MockMvc
@@ -39,8 +45,12 @@ class LeaverInterviewControllerTest {
     @MockkBean
     private lateinit var chat: InterviewChatService
 
+    @MockkBean
+    private lateinit var review: AnswerReviewService
+
     private val userJwt = jwt().jwt { it.subject("hiro-sub") }.authorities(SimpleGrantedAuthority("ROLE_USER"))
     private val sessionId = UUID.randomUUID()
+    private val answerId = UUID.randomUUID()
 
     private val session = InterviewSessionResponse(
         id = sessionId,
@@ -72,6 +82,56 @@ class LeaverInterviewControllerTest {
             .perform(post("/api/v1/me/interview/sessions/$sessionId/end").with(userJwt))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.status").value("ENDED"))
+    }
+
+    private fun answered(status: AnswerStatus) =
+        InterviewAnswerResponse(
+            id = answerId,
+            probeRef = "src/Retry.kt:12",
+            question = "Why 7?",
+            answer = "The provider allows seven",
+            confidence = "sure",
+            link = null,
+            recordedAt = Instant.parse("2026-12-14T09:00:00Z"),
+            origin = AnswerOrigin.AGENT,
+            status = status,
+        )
+
+    @Test
+    fun `a leaver confirms an answer their agent gave, with their own wording`() {
+        every { review.confirm(AuthId("hiro-sub"), InterviewAnswerId(answerId), "Reworded") } returns
+            answered(AnswerStatus.CONFIRMED)
+
+        mockMvc
+            .perform(
+                post("/api/v1/me/interview/answers/$answerId/confirm")
+                    .with(userJwt)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"answer":"Reworded"}"""),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.status").value("CONFIRMED"))
+            .andExpect(jsonPath("$.origin").value("AGENT"))
+    }
+
+    @Test
+    fun `a leaver confirms an answer as it stands without sending a body`() {
+        every { review.confirm(AuthId("hiro-sub"), InterviewAnswerId(answerId), null) } returns
+            answered(AnswerStatus.CONFIRMED)
+
+        mockMvc
+            .perform(post("/api/v1/me/interview/answers/$answerId/confirm").with(userJwt))
+            .andExpect(status().isOk)
+    }
+
+    @Test
+    fun `a leaver rejects an answer their agent gave`() {
+        every { review.reject(AuthId("hiro-sub"), InterviewAnswerId(answerId)) } returns
+            answered(AnswerStatus.REJECTED)
+
+        mockMvc
+            .perform(post("/api/v1/me/interview/answers/$answerId/reject").with(userJwt))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.status").value("REJECTED"))
     }
 
     @Test

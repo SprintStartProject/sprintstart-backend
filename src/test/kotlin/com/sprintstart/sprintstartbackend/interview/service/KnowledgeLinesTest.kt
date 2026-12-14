@@ -3,6 +3,8 @@ package com.sprintstart.sprintstartbackend.interview.service
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
+import com.sprintstart.sprintstartbackend.interview.model.enums.LineState
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -23,16 +25,20 @@ class KnowledgeLinesTest {
             link = "https://git.example/$path#L$line",
         )
 
-    private fun answer(place: String?, text: String, confidence: AnswerConfidence = AnswerConfidence.SURE) =
-        InterviewAnswer(
-            sessionId = session,
-            probeRef = place,
-            question = "Why?",
-            answer = text,
-            confidence = confidence,
-            link = place?.let { "https://git.example/$it" },
-            recordedAt = now,
-        )
+    private fun answer(
+        place: String?,
+        text: String,
+        confidence: AnswerConfidence = AnswerConfidence.SURE,
+        status: AnswerStatus = AnswerStatus.CONFIRMED,
+    ) = InterviewAnswer(
+        sessionId = session,
+        probeRef = place,
+        question = "Why?",
+        answer = text,
+        confidence = confidence,
+        link = place?.let { "https://git.example/$it" },
+        recordedAt = now,
+    ).apply { this.status = status }
 
     @Test
     fun `a line nobody answered is open and says where it is`() {
@@ -96,5 +102,62 @@ class KnowledgeLinesTest {
     @Test
     fun `without probes or answers there is nothing`() {
         assertThat(knowledgeLines(emptyList(), emptyList())).isEmpty()
+    }
+
+    @Test
+    fun `an open line is open and a confirmed answer is confirmed`() {
+        val lines = knowledgeLines(
+            listOf(probe(1, "a/Job.kt", 88), probe(2, "a/Pay.kt", 5)),
+            listOf(answer("a/Job.kt:88", "The provider limit")),
+        )
+
+        assertThat(lines.map { it.state }).containsExactly(LineState.CONFIRMED, LineState.OPEN)
+    }
+
+    @Test
+    fun `an answer the agent proposed shows as proposed with its answer`() {
+        val lines = knowledgeLines(
+            listOf(probe(1, "a/Job.kt", 88)),
+            listOf(answer("a/Job.kt:88", "Seen in my notes", status = AnswerStatus.PROPOSED)),
+        )
+
+        with(lines.single()) {
+            assertThat(state).isEqualTo(LineState.PROPOSED)
+            assertThat(answer).isEqualTo("Seen in my notes")
+        }
+    }
+
+    @Test
+    fun `a confirmed answer stands for the line over a later proposed one`() {
+        val lines = knowledgeLines(
+            listOf(probe(1, "a/Job.kt", 88)),
+            listOf(
+                answer("a/Job.kt:88", "Said by the leaver"),
+                answer("a/Job.kt:88", "Said by the agent", status = AnswerStatus.PROPOSED),
+            ),
+        )
+
+        with(lines.single()) {
+            assertThat(state).isEqualTo(LineState.CONFIRMED)
+            assertThat(answer).isEqualTo("Said by the leaver")
+        }
+    }
+
+    @Test
+    fun `a rejected answer leaves the line open`() {
+        val lines = knowledgeLines(
+            listOf(probe(1, "a/Job.kt", 88)),
+            listOf(answer("a/Job.kt:88", "Wrong", status = AnswerStatus.REJECTED)),
+        )
+
+        assertThat(lines.single().state).isEqualTo(LineState.OPEN)
+        assertThat(lines.single().answer).isNull()
+    }
+
+    @Test
+    fun `a rejected answer about nothing in particular is not a line`() {
+        val lines = knowledgeLines(emptyList(), listOf(answer(null, "Wrong", status = AnswerStatus.REJECTED)))
+
+        assertThat(lines).isEmpty()
     }
 }

@@ -5,6 +5,8 @@ import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolSpecDto
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewEvidenceApi
 import com.sprintstart.sprintstartbackend.offboarding.api.RecordsQuestion
@@ -111,7 +113,10 @@ class InterviewTools(
                 confidence = AnswerConfidence.fromWire(call.textArgument(InterviewToolSpecs.CONFIDENCE)),
                 link = probe?.link,
                 recordedAt = clock.instant(),
-            ),
+            ).apply {
+                origin = context.origin
+                status = if (context.origin == AnswerOrigin.AGENT) AnswerStatus.PROPOSED else AnswerStatus.CONFIRMED
+            },
         )
         return buildJsonObject {
             put("recorded", true)
@@ -132,9 +137,10 @@ class InterviewTools(
 
     private fun probeNamed(ref: String, context: InterviewToolContext): IssuedProbe? = book.named(context.session, ref)
 
-    private fun answered(context: InterviewToolContext) = answers.findAllBySessionIdOrderByRecordedAtAsc(
-        context.session.value,
-    )
+    private fun answered(context: InterviewToolContext) =
+        answers
+            .findAllBySessionIdOrderByRecordedAtAsc(context.session.value)
+            .filter { it.status != AnswerStatus.REJECTED }
 
     private companion object {
         const val RISK_FILES = 25
