@@ -1,7 +1,6 @@
 package com.sprintstart.sprintstartbackend.interview.controller
 
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyStreamEvent
-import com.sprintstart.sprintstartbackend.interview.agent.LeaverAgentConnection
 import com.sprintstart.sprintstartbackend.interview.agent.LeaverAgentInterview
 import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
@@ -205,12 +204,7 @@ class LeaverInterviewController(
     ): AgentRunResponse {
         val caller = AuthId(jwt.subject)
         sessions.openSession(caller, sessionId)
-        val connection = LeaverAgentConnection(
-            url = body.url,
-            token = body.token?.takeIf { it.isNotBlank() },
-            tool = body.tool?.takeIf { it.isNotBlank() } ?: LeaverAgentConnection.DEFAULT_TOOL,
-        )
-        agentInterview.start(caller, sessionId, connection)
+        agentInterview.start(caller, sessionId, body.toConnection())
         return agentInterview.stateOf(sessionId)
     }
 

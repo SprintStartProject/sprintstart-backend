@@ -3,6 +3,7 @@ package com.sprintstart.sprintstartbackend.interview.agent
 import com.sprintstart.sprintstartbackend.shared.web.WebClient
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.assertj.core.api.Assertions.assertThat
@@ -96,10 +97,10 @@ class McpLeaverAgentTest {
     }
 
     @Test
-    fun `an address the guard refuses is never called`() = runTest {
+    fun `an address the guard refuses is never called`() {
         val strict = McpLeaverAgent(WebClient(HttpClient.newHttpClient(), Json), AgentUrlGuard(allowLocal = false))
 
-        assertThatThrownBy { kotlinx.coroutines.runBlocking { strict.ask(LeaverAgentConnection(url()), "Why?") } }
+        assertThatThrownBy { runBlocking { strict.ask(LeaverAgentConnection(url()), "Why?") } }
             .isInstanceOf(org.springframework.web.server.ResponseStatusException::class.java)
         assertThat(received).isEmpty()
     }

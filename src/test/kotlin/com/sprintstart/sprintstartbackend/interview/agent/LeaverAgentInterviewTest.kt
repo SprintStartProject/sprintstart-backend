@@ -13,6 +13,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -39,7 +40,7 @@ class LeaverAgentInterviewTest {
         agent,
         guard,
         runs,
-        CoroutineScope(Dispatchers.Unconfined),
+        CoroutineScope(Dispatchers.Unconfined + CoroutineExceptionHandler { _, _ -> }),
     )
 
     private val done = flowOf(BuddyStreamEvent(type = BuddyStreamEventType.DONE))
