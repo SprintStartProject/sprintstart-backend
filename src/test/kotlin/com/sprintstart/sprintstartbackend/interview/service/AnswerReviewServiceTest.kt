@@ -47,9 +47,9 @@ class AnswerReviewServiceTest {
             confidence = AnswerConfidence.THINK_SO,
             link = null,
             recordedAt = now,
-            origin = AnswerOrigin.AGENT,
-            status = status,
         ).also {
+            it.origin = AnswerOrigin.AGENT
+            it.status = status
             every { sessions.departureOf(caller) } returns departure
             every { answers.findByIdAndDeparture(it.id!!, departure.id!!) } returns it
         }

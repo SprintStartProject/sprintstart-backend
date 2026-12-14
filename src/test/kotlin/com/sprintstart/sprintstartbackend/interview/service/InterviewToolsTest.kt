@@ -68,9 +68,10 @@ class InterviewToolsTest {
             a.confidence,
             a.link,
             a.recordedAt,
-            a.origin,
-            a.status,
-        )
+        ).also {
+            it.origin = a.origin
+            it.status = a.status
+        }
 
     @Test
     fun `the five tools of the interview prompt are offered, and only those`() {

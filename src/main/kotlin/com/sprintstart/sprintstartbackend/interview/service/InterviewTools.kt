@@ -113,9 +113,10 @@ class InterviewTools(
                 confidence = AnswerConfidence.fromWire(call.textArgument(InterviewToolSpecs.CONFIDENCE)),
                 link = probe?.link,
                 recordedAt = clock.instant(),
-                origin = context.origin,
-                status = if (context.origin == AnswerOrigin.AGENT) AnswerStatus.PROPOSED else AnswerStatus.CONFIRMED,
-            ),
+            ).apply {
+                origin = context.origin
+                status = if (context.origin == AnswerOrigin.AGENT) AnswerStatus.PROPOSED else AnswerStatus.CONFIRMED
+            },
         )
         return buildJsonObject {
             put("recorded", true)
