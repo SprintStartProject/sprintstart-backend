@@ -38,8 +38,7 @@ class KnowledgeLinesTest {
         confidence = confidence,
         link = place?.let { "https://git.example/$it" },
         recordedAt = now,
-        status = status,
-    )
+    ).apply { this.status = status }
 
     @Test
     fun `a line nobody answered is open and says where it is`() {

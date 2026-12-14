@@ -46,10 +46,12 @@ class InterviewAnswer(
     val link: String?,
     @Column(name = "recorded_at", nullable = false)
     val recordedAt: Instant,
+) {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, columnDefinition = "VARCHAR(16) NOT NULL DEFAULT 'LEAVER'")
-    val origin: AnswerOrigin = AnswerOrigin.LEAVER,
+    var origin: AnswerOrigin = AnswerOrigin.LEAVER
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, columnDefinition = "VARCHAR(16) NOT NULL DEFAULT 'CONFIRMED'")
-    var status: AnswerStatus = AnswerStatus.CONFIRMED,
-)
+    var status: AnswerStatus = AnswerStatus.CONFIRMED
+}
