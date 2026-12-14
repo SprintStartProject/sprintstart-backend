@@ -4,6 +4,7 @@ import com.sprintstart.sprintstartbackend.interview.model.DepartureId
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.UpdateDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
+import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.service.DepartureService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
@@ -71,6 +72,26 @@ class DepartureController(
         @AuthenticationPrincipal jwt: Jwt,
         @RequestBody request: MarkDepartureRequest,
     ): DepartureResponse = departureService.mark(projectId, AuthId(jwt.subject), request)
+
+    @Operation(
+        summary = "The answers a leaver confirmed",
+        description = "What the leaving member confirmed in their interview, each with the place it is about, " +
+            "without the conversation itself. PM/Admin of the project only.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "Answers returned"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "403", description = "Not a manager of this project"),
+            ApiResponse(responseCode = "404", description = "The project has no such departure"),
+        ],
+    )
+    @GetMapping("/{departureId}/answers")
+    @PreAuthorize("hasAnyRole('ADMIN', 'PM') and @projectAuth.canManageProject(authentication, #projectId)")
+    fun answers(
+        @PathVariable projectId: ProjectId,
+        @PathVariable departureId: DepartureId,
+    ): List<InterviewAnswerResponse> = departureService.answers(projectId, departureId)
 
     @Operation(
         summary = "Change a departure",
