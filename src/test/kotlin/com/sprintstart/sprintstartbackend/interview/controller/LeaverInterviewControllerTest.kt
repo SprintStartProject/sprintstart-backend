@@ -7,6 +7,7 @@ import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewMessageResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewSessionResponse
+import com.sprintstart.sprintstartbackend.interview.service.InterviewChatService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewSessionService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import io.mockk.every
@@ -33,6 +34,9 @@ class LeaverInterviewControllerTest {
 
     @MockkBean
     private lateinit var service: InterviewSessionService
+
+    @MockkBean
+    private lateinit var chat: InterviewChatService
 
     private val userJwt = jwt().jwt { it.subject("hiro-sub") }.authorities(SimpleGrantedAuthority("ROLE_USER"))
     private val sessionId = UUID.randomUUID()

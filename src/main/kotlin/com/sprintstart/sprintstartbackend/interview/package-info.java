@@ -5,7 +5,7 @@
  */
 @ApplicationModule(
         allowedDependencies = {
-                "shared :: ids", "offboarding :: api", "user :: api"
+                "shared :: ids", "shared :: shared", "offboarding :: api", "user :: api", "assistant :: api"
         }
 )
 package com.sprintstart.sprintstartbackend.interview;
