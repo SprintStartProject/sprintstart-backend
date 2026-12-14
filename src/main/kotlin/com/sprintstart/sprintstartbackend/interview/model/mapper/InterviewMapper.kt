@@ -25,4 +25,6 @@ internal fun InterviewAnswer.toResponse() =
         confidence = confidence.wire,
         link = link,
         recordedAt = recordedAt,
+        origin = origin,
+        status = status,
     )

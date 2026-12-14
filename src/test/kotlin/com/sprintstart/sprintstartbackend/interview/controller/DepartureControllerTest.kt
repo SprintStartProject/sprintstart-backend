@@ -4,6 +4,7 @@ import com.ninjasquad.springmockk.MockkBean
 import com.sprintstart.sprintstartbackend.config.SecurityConfig
 import com.sprintstart.sprintstartbackend.interview.model.DepartureId
 import com.sprintstart.sprintstartbackend.interview.model.enums.DepartureStep
+import com.sprintstart.sprintstartbackend.interview.model.enums.LineState
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureKnowledgeResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
@@ -113,8 +114,16 @@ class DepartureControllerTest {
         every { knowledge.knowledge(ProjectId(projectId), DepartureId(departure.id)) } returns
             DepartureKnowledgeResponse(
                 listOf(
-                    KnowledgeLineResponse("a/Job.kt:88", "https://git.example/a", "val x", "sure", "Why?", "Limit"),
-                    KnowledgeLineResponse("a/Job.kt:92", null, "val y", null, null, null),
+                    KnowledgeLineResponse(
+                        "a/Job.kt:88",
+                        "https://git.example/a",
+                        "val x",
+                        "sure",
+                        "Why?",
+                        "Limit",
+                        LineState.CONFIRMED,
+                    ),
+                    KnowledgeLineResponse("a/Job.kt:92", null, "val y", null, null, null, LineState.OPEN),
                 ),
             )
 

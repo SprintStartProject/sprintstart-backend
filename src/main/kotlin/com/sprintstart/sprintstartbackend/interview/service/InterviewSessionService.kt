@@ -4,6 +4,7 @@ import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.entity.Departure
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewMessage
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewSession
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.model.enums.DepartureStep
 import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
@@ -127,7 +128,7 @@ class InterviewSessionService(
         return departure to session
     }
 
-    private fun departureOf(caller: AuthId): Departure {
+    internal fun departureOf(caller: AuthId): Departure {
         val member = users
             .getUserIdByAuthId(caller.value)
             .orElseThrow { ResponseStatusException(HttpStatus.NOT_FOUND, "No user found for the signed-in account") }
@@ -138,9 +139,12 @@ class InterviewSessionService(
     }
 
     private fun response(session: InterviewSession): InterviewSessionResponse {
-        val recorded = answers.findAllBySessionIdOrderByRecordedAtAsc(session.requiredId())
+        val recorded = answers
+            .findAllBySessionIdOrderByRecordedAtAsc(session.requiredId())
+            .filter { it.status != AnswerStatus.REJECTED }
         val handedOut = probes.findAllBySessionIdOrderByNumberAsc(session.requiredId())
-        val answered = handedOut.count { probe -> recorded.any { it.probeRef == probe.place } }
+        val confirmed = recorded.filter { it.status == AnswerStatus.CONFIRMED }
+        val answered = handedOut.count { probe -> confirmed.any { it.probeRef == probe.place } }
         return InterviewSessionResponse(
             id = session.requiredId(),
             status = session.status,

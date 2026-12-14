@@ -10,6 +10,19 @@ interface InterviewAnswerRepository : JpaRepository<InterviewAnswer, UUID> {
     /** A session's answers in the order they were recorded. */
     fun findAllBySessionIdOrderByRecordedAtAsc(sessionId: UUID): List<InterviewAnswer>
 
+    /** The answer with this id when it belongs to the departure. */
+    @Query(
+        """
+            SELECT a
+            FROM InterviewAnswer a, InterviewSession s
+            WHERE a.id = :answerId AND a.sessionId = s.id AND s.departureId = :departureId
+        """,
+    )
+    fun findByIdAndDeparture(
+        @Param("answerId") answerId: UUID,
+        @Param("departureId") departureId: UUID,
+    ): InterviewAnswer?
+
     /** Every answer of a departure, over all its sessions, in the order they were recorded. */
     @Query(
         """

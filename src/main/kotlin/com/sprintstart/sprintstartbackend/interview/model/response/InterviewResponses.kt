@@ -1,5 +1,7 @@
 package com.sprintstart.sprintstartbackend.interview.model.response
 
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.model.enums.DepartureStep
 import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
@@ -15,10 +17,12 @@ data class InterviewMessageResponse(
 )
 
 /**
- * One answer the leaver confirmed.
+ * One answer of an interview.
  *
  * @property probeRef `path:line` of the place the question was about, when it was about one.
  * @property confidence `sure`, `think-so` or `guess`.
+ * @property origin Whether the leaver or the leaver's agent said it.
+ * @property status Whether the leaver stands behind it; an answer of the agent waits as `PROPOSED` until they do.
  */
 data class InterviewAnswerResponse(
     val id: UUID,
@@ -28,6 +32,8 @@ data class InterviewAnswerResponse(
     val confidence: String,
     val link: String?,
     val recordedAt: Instant,
+    val origin: AnswerOrigin,
+    val status: AnswerStatus,
 )
 
 /**

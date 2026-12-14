@@ -1,6 +1,8 @@
 package com.sprintstart.sprintstartbackend.interview.model.entity
 
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -18,8 +20,10 @@ import java.util.UUID
  *
  * @property probeRef The place in the code the question was about, as `path:line`, when it was about one.
  * @property question The question as it was asked.
- * @property answer The answer in the leaver's own words.
+ * @property answer The answer in the leaver's own words; the leaver may reword an answer their agent gave.
  * @property link The place at its revision, when the question had a probe with one.
+ * @property origin Whether the leaver or the leaver's agent said it.
+ * @property status Whether the leaver stands behind it. Only a confirmed answer counts as knowledge taken.
  */
 @Entity
 @Table(name = "interview_answer", indexes = [Index(name = "idx_interview_answer_session", columnList = "session_id")])
@@ -34,7 +38,7 @@ class InterviewAnswer(
     @Column(nullable = false, columnDefinition = "TEXT")
     val question: String,
     @Column(nullable = false, columnDefinition = "TEXT")
-    val answer: String,
+    var answer: String,
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     val confidence: AnswerConfidence,
@@ -42,4 +46,10 @@ class InterviewAnswer(
     val link: String?,
     @Column(name = "recorded_at", nullable = false)
     val recordedAt: Instant,
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, columnDefinition = "VARCHAR(16) NOT NULL DEFAULT 'LEAVER'")
+    val origin: AnswerOrigin = AnswerOrigin.LEAVER,
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, columnDefinition = "VARCHAR(16) NOT NULL DEFAULT 'CONFIRMED'")
+    var status: AnswerStatus = AnswerStatus.CONFIRMED,
 )

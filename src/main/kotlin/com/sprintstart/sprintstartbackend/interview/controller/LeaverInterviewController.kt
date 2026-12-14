@@ -1,10 +1,14 @@
 package com.sprintstart.sprintstartbackend.interview.controller
 
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyStreamEvent
+import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
+import com.sprintstart.sprintstartbackend.interview.model.request.ConfirmAnswerRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.SendInterviewMessageRequest
+import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewSessionResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.MyInterviewResponse
+import com.sprintstart.sprintstartbackend.interview.service.AnswerReviewService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewChatService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewSessionService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
@@ -35,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController
 class LeaverInterviewController(
     private val sessions: InterviewSessionService,
     private val chat: InterviewChatService,
+    private val review: AnswerReviewService,
 ) {
     @Operation(
         summary = "My departure and interview",
@@ -129,4 +134,44 @@ class LeaverInterviewController(
         @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
         @PathVariable sessionId: InterviewSessionId,
     ): InterviewSessionResponse = sessions.end(AuthId(jwt.subject), sessionId)
+
+    @Operation(
+        summary = "Confirm an answer my agent gave",
+        description = "An answer the leaver's agent gave is only proposed. Confirming it, with or without " +
+            "rewording, makes it count as knowledge taken.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "Answer confirmed"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "404", description = "The caller has no such answer"),
+            ApiResponse(responseCode = "409", description = "The answer was rejected"),
+        ],
+    )
+    @PostMapping("/answers/{answerId}/confirm")
+    @PreAuthorize("hasRole('USER')")
+    fun confirm(
+        @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable answerId: InterviewAnswerId,
+        @Valid @RequestBody(required = false) body: ConfirmAnswerRequest?,
+    ): InterviewAnswerResponse = review.confirm(AuthId(jwt.subject), answerId, body?.answer)
+
+    @Operation(
+        summary = "Reject an answer my agent gave",
+        description = "A rejected answer counts for nothing and is not shown again.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "Answer rejected"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "404", description = "The caller has no such answer"),
+            ApiResponse(responseCode = "409", description = "The answer was already confirmed"),
+        ],
+    )
+    @PostMapping("/answers/{answerId}/reject")
+    @PreAuthorize("hasRole('USER')")
+    fun reject(
+        @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable answerId: InterviewAnswerId,
+    ): InterviewAnswerResponse = review.reject(AuthId(jwt.subject), answerId)
 }
