@@ -11,6 +11,7 @@ import com.sprintstart.sprintstartbackend.interview.repository.DepartureReposito
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewMessageRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewSessionRepository
+import com.sprintstart.sprintstartbackend.interview.repository.IssuedProbeRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.user.external.UserApi
 import io.mockk.every
@@ -36,9 +37,18 @@ class InterviewSessionServiceTest {
     private val sessions = mockk<InterviewSessionRepository>()
     private val messages = mockk<InterviewMessageRepository>()
     private val answers = mockk<InterviewAnswerRepository>()
+    private val probes = mockk<IssuedProbeRepository>()
     private val users = mockk<UserApi>()
     private val service =
-        InterviewSessionService(departures, sessions, messages, answers, users, Clock.fixed(now, ZoneOffset.UTC))
+        InterviewSessionService(
+            departures,
+            sessions,
+            messages,
+            answers,
+            probes,
+            users,
+            Clock.fixed(now, ZoneOffset.UTC),
+        )
 
     private val departure = Departure(
         UUID.randomUUID(),
@@ -58,6 +68,7 @@ class InterviewSessionServiceTest {
         every { departures.findAllByMemberIdOrderByLastDayAscIdAsc(member) } returns listOf(*others, departure)
         every { messages.findAllBySessionIdOrderByOrdinalAsc(any()) } returns emptyList()
         every { answers.findAllBySessionIdOrderByRecordedAtAsc(any()) } returns emptyList()
+        every { probes.findAllBySessionIdOrderByNumberAsc(any()) } returns emptyList()
     }
 
     @Test

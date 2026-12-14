@@ -6,6 +6,7 @@ import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewMessageResponse
+import com.sprintstart.sprintstartbackend.interview.model.response.InterviewProgressResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewSessionResponse
 import com.sprintstart.sprintstartbackend.interview.service.InterviewChatService
 import com.sprintstart.sprintstartbackend.interview.service.InterviewSessionService
@@ -48,6 +49,7 @@ class LeaverInterviewControllerTest {
         endedAt = null,
         messages = listOf(InterviewMessageResponse(MessageRole.ASSISTANT, "Hi", Instant.parse("2026-12-14T09:00:00Z"))),
         answers = emptyList(),
+        progress = InterviewProgressResponse(0, 0, 0),
     )
 
     @Test

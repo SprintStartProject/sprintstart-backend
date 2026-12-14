@@ -5,6 +5,7 @@ import com.sprintstart.sprintstartbackend.assistant.external.BuddyAgentMessageDt
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyAgentRequest
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyAgentResponse
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyStreamEvent
+import com.sprintstart.sprintstartbackend.assistant.external.BuddyStreamEventType
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolCallDto
 import com.sprintstart.sprintstartbackend.assistant.external.completeReply
 import com.sprintstart.sprintstartbackend.assistant.external.emitCitationsAndDone
@@ -47,6 +48,8 @@ class InterviewAgentLoop(
             if (response.final) {
                 answer = response.text
             } else {
+                emit(BuddyStreamEvent(type = BuddyStreamEventType.RESET))
+                shown.setLength(0)
                 messages = response.messages + answerToolCalls(response, context)
             }
         }

@@ -9,12 +9,14 @@ import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
 import com.sprintstart.sprintstartbackend.interview.model.mapper.requiredId
 import com.sprintstart.sprintstartbackend.interview.model.mapper.toResponse
+import com.sprintstart.sprintstartbackend.interview.model.response.InterviewProgressResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewSessionResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.MyInterviewResponse
 import com.sprintstart.sprintstartbackend.interview.repository.DepartureRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewMessageRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewSessionRepository
+import com.sprintstart.sprintstartbackend.interview.repository.IssuedProbeRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.user.external.UserApi
 import org.springframework.http.HttpStatus
@@ -36,6 +38,7 @@ class InterviewSessionService(
     private val sessions: InterviewSessionRepository,
     private val messages: InterviewMessageRepository,
     private val answers: InterviewAnswerRepository,
+    private val probes: IssuedProbeRepository,
     private val users: UserApi,
     private val clock: Clock,
 ) {
@@ -134,13 +137,18 @@ class InterviewSessionService(
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "You are not marked as leaving a project")
     }
 
-    private fun response(session: InterviewSession): InterviewSessionResponse =
-        InterviewSessionResponse(
+    private fun response(session: InterviewSession): InterviewSessionResponse {
+        val recorded = answers.findAllBySessionIdOrderByRecordedAtAsc(session.requiredId())
+        val handedOut = probes.findAllBySessionIdOrderByNumberAsc(session.requiredId())
+        val answered = handedOut.count { probe -> recorded.any { it.probeRef == probe.place } }
+        return InterviewSessionResponse(
             id = session.requiredId(),
             status = session.status,
             startedAt = session.startedAt,
             endedAt = session.endedAt,
             messages = messages.findAllBySessionIdOrderByOrdinalAsc(session.requiredId()).map { it.toResponse() },
-            answers = answers.findAllBySessionIdOrderByRecordedAtAsc(session.requiredId()).map { it.toResponse() },
+            answers = recorded.map { it.toResponse() },
+            progress = InterviewProgressResponse(handedOut.size, answered, handedOut.size - answered),
         )
+    }
 }

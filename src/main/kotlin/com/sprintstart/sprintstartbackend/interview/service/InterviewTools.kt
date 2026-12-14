@@ -3,6 +3,7 @@ package com.sprintstart.sprintstartbackend.interview.service
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolCallDto
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolSpecDto
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
+import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewEvidenceApi
@@ -27,6 +28,7 @@ import java.time.Clock
 class InterviewTools(
     private val evidence: InterviewEvidenceApi,
     private val answers: InterviewAnswerRepository,
+    private val book: InterviewProbeBook,
     private val clock: Clock,
 ) {
     /** The tools to mount on every hop of an interview turn. */
@@ -65,39 +67,28 @@ class InterviewTools(
     }
 
     private suspend fun probes(call: BuddyToolCallDto, context: InterviewToolContext): JsonObject {
-        val done = answered(context).mapNotNull { it.probeRef }.toSet()
-        val found = evidence
-            .knowledgeProbes(
-                context.project,
-                context.leaver,
-                call.textListArgument(InterviewToolSpecs.PATHS),
-                MAX_PROBES,
-            ).filter { it.id !in done }
+        val found = evidence.knowledgeProbes(
+            context.project,
+            context.leaver,
+            call.textListArgument(InterviewToolSpecs.PATHS),
+            MAX_PROBES,
+        )
+        val handedOut = book.handOut(context.session, found, PROBES_PER_CALL)
         return buildJsonObject {
-            putJsonArray("probes") {
-                found.forEach { probe ->
-                    add(
-                        buildJsonObject {
-                            put("id", probe.id)
-                            put("path", probe.path)
-                            put("line", probe.line)
-                            put("excerpt", probe.excerpt)
-                            put("reason", probe.reason)
-                            probe.link?.let { put("link", it) }
-                        },
-                    )
-                }
-            }
-            if (found.isEmpty()) put("note", NO_PROBES)
+            putJsonArray("probes") { handedOut.forEach { add(it.toToolJson()) } }
+            if (handedOut.isEmpty()) put("note", NO_PROBES)
         }
     }
 
     private suspend fun records(call: BuddyToolCallDto, context: InterviewToolContext): JsonObject {
         val question = call.textArgument(InterviewToolSpecs.QUESTION)
-        if (question.isEmpty()) return failure("A question is required")
-        val path = call.textArgument(InterviewToolSpecs.PROBE_ID).substringBeforeLast(':', "").ifEmpty { null }
-        val verdict = evidence.checkRecords(context.project, listOf(RecordsQuestion(question, path))).firstOrNull()
-            ?: return failure("The records could not be checked")
+        if (question.isEmpty()) return toolFailure("A question is required")
+        val given = call.textArgument(InterviewToolSpecs.PROBE_ID)
+        val probe = probeNamed(given, context)
+        if (given.isNotEmpty() && probe == null) return unknownProbe(given)
+        val verdict = evidence
+            .checkRecords(context.project, listOf(RecordsQuestion(question, probe?.path, probe?.excerpt)))
+            .firstOrNull() ?: return toolFailure("The records could not be checked")
         return buildJsonObject {
             put("coverage", verdict.coverage)
             verdict.answer?.let { put("answer", it) }
@@ -107,16 +98,18 @@ class InterviewTools(
 
     private fun record(call: BuddyToolCallDto, context: InterviewToolContext): JsonObject {
         val answer = call.textArgument(InterviewToolSpecs.ANSWER)
-        if (answer.isEmpty()) return failure("An answer is required")
-        val probe = call.textArgument(InterviewToolSpecs.PROBE_ID).ifEmpty { null }
+        if (answer.isEmpty()) return toolFailure("An answer is required")
+        val given = call.textArgument(InterviewToolSpecs.PROBE_ID)
+        val probe = probeNamed(given, context)
+        if (given.isNotEmpty() && probe == null) return unknownProbe(given)
         val stored = answers.save(
             InterviewAnswer(
                 sessionId = context.session.value,
-                probeRef = probe,
+                probeRef = probe?.place,
                 question = call.textArgument(InterviewToolSpecs.QUESTION),
                 answer = answer,
                 confidence = AnswerConfidence.fromWire(call.textArgument(InterviewToolSpecs.CONFIDENCE)),
-                link = call.textArgument(InterviewToolSpecs.LINK).takeIf { probe != null && pointsAt(it, probe) },
+                link = probe?.link,
                 recordedAt = clock.instant(),
             ),
         )
@@ -128,35 +121,28 @@ class InterviewTools(
 
     private fun progress(context: InterviewToolContext): JsonObject {
         val done = answered(context)
+        val probes = book.all(context.session)
+        val open = probes.filter { probe -> done.none { it.probeRef == probe.place } }
         return buildJsonObject {
             put("recorded", done.size)
-            putJsonArray("answers") {
-                done.forEach { add(JsonPrimitive(it.probeRef ?: it.question)) }
-            }
+            put("probesHandedOut", probes.size)
+            putJsonArray("openProbes") { open.forEach { add(it.toToolJson()) } }
         }
     }
+
+    private fun probeNamed(ref: String, context: InterviewToolContext): IssuedProbe? = book.named(context.session, ref)
 
     private fun answered(context: InterviewToolContext) = answers.findAllBySessionIdOrderByRecordedAtAsc(
         context.session.value,
     )
 
-    private fun failure(message: String) = buildJsonObject { put("error", message) }
-
     private companion object {
         const val RISK_FILES = 25
         const val WHY_LINES = 2
         const val MAX_PROBES = 40
+        const val PROBES_PER_CALL = 12
         const val NO_EVIDENCE = "Nothing in the project's history ties this person to files."
         const val NO_PROBES = "No more lines worth asking about in these files."
         val NAMES = InterviewToolSpecs.all.map { it.name }.toSet()
-
-        /** A link the model passes back counts only when it is the probe's own: its file and its line. */
-        fun pointsAt(link: String, probe: String): Boolean {
-            val path = probe.substringBeforeLast(':')
-            val line = probe.substringAfterLast(':')
-            return link.startsWith("http") &&
-                path in link &&
-                (link.endsWith("#L$line") || link.endsWith("#lines-$line"))
-        }
     }
 }

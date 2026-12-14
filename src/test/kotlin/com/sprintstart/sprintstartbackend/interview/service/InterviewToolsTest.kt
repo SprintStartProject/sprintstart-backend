@@ -3,8 +3,10 @@ package com.sprintstart.sprintstartbackend.interview.service
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolCallDto
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
+import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
+import com.sprintstart.sprintstartbackend.interview.repository.IssuedProbeRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.DepartureFile
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewEvidenceApi
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewProbe
@@ -34,7 +36,8 @@ class InterviewToolsTest {
         InterviewToolContext(ProjectId(UUID.randomUUID()), UserId(UUID.randomUUID()), InterviewSessionId(session))
     private val evidence = mockk<InterviewEvidenceApi>()
     private val answers = mockk<InterviewAnswerRepository>()
-    private val tools = InterviewTools(evidence, answers, Clock.fixed(now, ZoneOffset.UTC))
+    private val issued = mockk<IssuedProbeRepository>()
+    private val tools = InterviewTools(evidence, answers, InterviewProbeBook(issued), Clock.fixed(now, ZoneOffset.UTC))
 
     private val probe = InterviewProbe(
         "src/Retry.kt:12",
@@ -97,32 +100,60 @@ class InterviewToolsTest {
         assertThat(tools.run(call("departure_risk"), context)).contains("ties this person to files")
     }
 
+    private fun issuedProbe(number: Int, line: Int = 12) =
+        IssuedProbe(
+            UUID.randomUUID(),
+            session,
+            number,
+            "src/Retry.kt",
+            line,
+            "val max = 7",
+            "Unexplained 7",
+            probe.link,
+        )
+
     @Test
-    fun `the probe tool leaves out what the leaver already answered`() = runTest {
-        val other = probe.copy(id = "src/Retry.kt:30", line = 30)
+    fun `the probe tool hands out short ids and stores what it handed out`() = runTest {
         coEvery { evidence.knowledgeProbes(context.project, context.leaver, emptyList(), 40) } returns
-            listOf(probe, other)
-        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns listOf(answer("src/Retry.kt:12"))
+            listOf(probe, probe.copy(id = "src/Retry.kt:30", line = 30))
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns listOf(issuedProbe(1, line = 99))
+        val saved = mutableListOf<IssuedProbe>()
+        every { issued.save(capture(saved)) } answers { firstArg() }
 
         val result = tools.run(call("knowledge_probes"), context)
 
-        assertThat(result).contains("src/Retry.kt:30").doesNotContain("src/Retry.kt:12")
+        assertThat(saved.map { it.number }).containsExactly(2, 3)
+        assertThat(result).contains("\"id\":\"P2\"", "\"id\":\"P3\"", probe.link!!)
     }
 
     @Test
-    fun `the records check asks about the file of the probe`() = runTest {
+    fun `a line that was handed out before is not handed out again`() = runTest {
+        coEvery { evidence.knowledgeProbes(any(), any(), any(), any()) } returns listOf(probe)
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns listOf(issuedProbe(1))
+
+        val result = tools.run(call("knowledge_probes"), context)
+
+        assertThat(result).contains("No more lines")
+        verify(exactly = 0) { issued.save(any()) }
+    }
+
+    @Test
+    fun `the records check asks about the file and line of the probe`() = runTest {
+        every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
         val asked = slot<List<RecordsQuestion>>()
         coEvery { evidence.checkRecords(context.project, capture(asked)) } returns
             listOf(RecordsVerdict("answered", "In the runbook", listOf("docs/runbook.md")))
 
-        val result = tools.run(call("check_records", "question" to "Why 7?", "probe_id" to "src/Retry.kt:12"), context)
+        val result = tools.run(call("check_records", "question" to "Why 7?", "probe_id" to "P1"), context)
 
         assertThat(asked.captured.single().path).isEqualTo("src/Retry.kt")
+        assertThat(asked.captured.single().excerpt).isEqualTo("val max = 7")
         assertThat(result).contains("answered", "In the runbook", "docs/runbook.md")
     }
 
     @Test
-    fun `a record keeps the answer, the confidence and the probe's own link`() = runTest {
+    fun `a record keeps the answer, the confidence and the link the server handed out`() = runTest {
+        every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
         val saved = slot<InterviewAnswer>()
         every { answers.save(capture(saved)) } answers { withId(firstArg()) }
 
@@ -132,8 +163,7 @@ class InterviewToolsTest {
                 "question" to "Why 7?",
                 "answer" to "The provider allows seven",
                 "confidence" to "sure",
-                "probe_id" to "src/Retry.kt:12",
-                "link" to probe.link!!,
+                "probe_id" to "P1",
             ),
             context,
         )
@@ -148,22 +178,24 @@ class InterviewToolsTest {
     }
 
     @Test
-    fun `a link that is not the probe's is dropped, and so is one without a probe`() = runTest {
-        val saved = mutableListOf<InterviewAnswer>()
+    fun `a probe the server never handed out is refused and nothing is stored`() = runTest {
+        every { issued.findBySessionIdAndNumber(session, 99) } returns null
+
+        val result = tools.run(call("record_answer", "answer" to "A", "probe_id" to "P99"), context)
+
+        assertThat(result).contains("There is no probe P99")
+        verify(exactly = 0) { answers.save(any()) }
+    }
+
+    @Test
+    fun `an answer without a probe is kept as a general one`() = runTest {
+        val saved = slot<InterviewAnswer>()
         every { answers.save(capture(saved)) } answers { withId(firstArg()) }
 
-        tools.run(
-            call(
-                "record_answer",
-                "answer" to "A",
-                "probe_id" to "src/Retry.kt:12",
-                "link" to "https://evil.example/x#L12",
-            ),
-            context,
-        )
-        tools.run(call("record_answer", "answer" to "B", "link" to probe.link!!), context)
+        tools.run(call("record_answer", "question" to "Anything else?", "answer" to "Call Nordbank"), context)
 
-        assertThat(saved.map { it.link }).containsExactly(null, null)
+        assertThat(saved.captured.probeRef).isNull()
+        assertThat(saved.captured.link).isNull()
     }
 
     @Test
@@ -185,11 +217,14 @@ class InterviewToolsTest {
     }
 
     @Test
-    fun `progress counts what was recorded in this session`() = runTest {
-        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns listOf(answer("a.kt:1"), answer(null))
+    fun `progress lists the probes still open`() = runTest {
+        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns listOf(answer("src/Retry.kt:12"))
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns
+            listOf(issuedProbe(1), issuedProbe(2, line = 40))
 
         val result = tools.run(call("interview_progress"), context)
 
-        assertThat(result).contains("\"recorded\":2", "a.kt:1", "Why?")
+        assertThat(result).contains("\"recorded\":1", "\"probesHandedOut\":2", "\"id\":\"P2\"")
+        assertThat(result.substringAfter("openProbes")).doesNotContain("\"id\":\"P1\"")
     }
 }
