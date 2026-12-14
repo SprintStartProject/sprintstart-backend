@@ -18,6 +18,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
 import java.time.Clock
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import com.sprintstart.sprintstartbackend.interview.model.mapper.toResponse as answerResponse
 
 /**
@@ -102,6 +104,7 @@ class DepartureService(
             memberId = memberId,
             displayName = member?.displayName ?: "Former member",
             lastDay = lastDay,
+            daysLeft = ChronoUnit.DAYS.between(LocalDate.now(clock), lastDay),
             step = step,
             createdAt = createdAt,
         )

@@ -2,9 +2,13 @@ package com.sprintstart.sprintstartbackend.interview.controller
 
 import com.ninjasquad.springmockk.MockkBean
 import com.sprintstart.sprintstartbackend.config.SecurityConfig
+import com.sprintstart.sprintstartbackend.interview.model.DepartureId
 import com.sprintstart.sprintstartbackend.interview.model.enums.DepartureStep
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
+import com.sprintstart.sprintstartbackend.interview.model.response.DepartureKnowledgeResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
+import com.sprintstart.sprintstartbackend.interview.model.response.KnowledgeLineResponse
+import com.sprintstart.sprintstartbackend.interview.service.DepartureKnowledgeService
 import com.sprintstart.sprintstartbackend.interview.service.DepartureService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
@@ -38,6 +42,9 @@ class DepartureControllerTest {
     @MockkBean
     private lateinit var service: DepartureService
 
+    @MockkBean
+    private lateinit var knowledge: DepartureKnowledgeService
+
     @MockkBean(name = "projectAuth")
     private lateinit var projectAuthorization: ProjectAuthorization
 
@@ -51,6 +58,7 @@ class DepartureControllerTest {
         memberId,
         "Hiro",
         lastDay,
+        17,
         DepartureStep.MARKED,
         Instant.parse("2026-12-14T09:00:00Z"),
     )
@@ -97,5 +105,36 @@ class DepartureControllerTest {
             ).andExpect(status().isForbidden)
 
         verify(exactly = 0) { service.mark(any(), any(), any()) }
+    }
+
+    @Test
+    fun `a manager reads which lines of a leaver are answered and which are open`() {
+        every { projectAuthorization.canManageProject(any(), projectId) } returns true
+        every { knowledge.knowledge(ProjectId(projectId), DepartureId(departure.id)) } returns
+            DepartureKnowledgeResponse(
+                listOf(
+                    KnowledgeLineResponse("a/Job.kt:88", "https://git.example/a", "val x", "sure", "Why?", "Limit"),
+                    KnowledgeLineResponse("a/Job.kt:92", null, "val y", null, null, null),
+                ),
+            )
+
+        mockMvc
+            .perform(get("/api/v1/projects/$projectId/offboarding/departures/${departure.id}/knowledge").with(pmJwt))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.lines[0].answer").value("Limit"))
+            .andExpect(jsonPath("$.lines[0].confidence").value("sure"))
+            .andExpect(jsonPath("$.lines[1].place").value("a/Job.kt:92"))
+            .andExpect(jsonPath("$.lines[1].answer").doesNotExist())
+    }
+
+    @Test
+    fun `somebody who does not manage the project cannot read a leaver's knowledge`() {
+        every { projectAuthorization.canManageProject(any(), projectId) } returns false
+
+        mockMvc
+            .perform(get("/api/v1/projects/$projectId/offboarding/departures/${departure.id}/knowledge").with(pmJwt))
+            .andExpect(status().isForbidden)
+
+        verify(exactly = 0) { knowledge.knowledge(any(), any()) }
     }
 }

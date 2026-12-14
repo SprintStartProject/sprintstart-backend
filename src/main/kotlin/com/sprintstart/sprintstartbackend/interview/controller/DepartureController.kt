@@ -3,8 +3,10 @@ package com.sprintstart.sprintstartbackend.interview.controller
 import com.sprintstart.sprintstartbackend.interview.model.DepartureId
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.UpdateDepartureRequest
+import com.sprintstart.sprintstartbackend.interview.model.response.DepartureKnowledgeResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
+import com.sprintstart.sprintstartbackend.interview.service.DepartureKnowledgeService
 import com.sprintstart.sprintstartbackend.interview.service.DepartureService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController
 @Tag(name = "Interview", description = "Exit interviews of the members leaving a project")
 class DepartureController(
     private val departureService: DepartureService,
+    private val knowledgeService: DepartureKnowledgeService,
 ) {
     @Operation(
         summary = "List the departures of a project",
@@ -92,6 +95,26 @@ class DepartureController(
         @PathVariable projectId: ProjectId,
         @PathVariable departureId: DepartureId,
     ): List<InterviewAnswerResponse> = departureService.answers(projectId, departureId)
+
+    @Operation(
+        summary = "How much of a leaver's knowledge has been taken",
+        description = "Every line of code the leaver's interview was about, answered or still open, and what " +
+            "they told that is not about a line, over all their sittings. PM/Admin of the project only.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "Knowledge returned"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "403", description = "Not a manager of this project"),
+            ApiResponse(responseCode = "404", description = "The project has no such departure"),
+        ],
+    )
+    @GetMapping("/{departureId}/knowledge")
+    @PreAuthorize("hasAnyRole('ADMIN', 'PM') and @projectAuth.canManageProject(authentication, #projectId)")
+    fun knowledge(
+        @PathVariable projectId: ProjectId,
+        @PathVariable departureId: DepartureId,
+    ): DepartureKnowledgeResponse = knowledgeService.knowledge(projectId, departureId)
 
     @Operation(
         summary = "Change a departure",
