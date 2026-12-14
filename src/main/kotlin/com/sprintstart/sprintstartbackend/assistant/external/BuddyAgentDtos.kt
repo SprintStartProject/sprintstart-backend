@@ -121,6 +121,13 @@ data class BuddyAgentRequest(
      * one, and a hop that lost the mode would answer a manager as if they were a new hire.
      */
     @SerialName("team_mode") val teamMode: Boolean = false,
+    /**
+     * Whether the reader is a leaving member and the agent runs their exit interview.
+     *
+     * The persona is then the interview prompt, none of the buddy's own, and [backendTools] are the
+     * interview's. Sent on every hop for the same reason as [teamMode].
+     */
+    @SerialName("interview_mode") val interviewMode: Boolean = false,
     @SerialName("filters") val filters: BuddySessionFilters? = null,
 )
 
