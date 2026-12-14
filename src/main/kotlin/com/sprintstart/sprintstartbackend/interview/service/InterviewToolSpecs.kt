@@ -22,7 +22,6 @@ internal object InterviewToolSpecs {
     const val PROBE_ID = "probe_id"
     const val ANSWER = "answer"
     const val CONFIDENCE = "confidence"
-    const val LINK = "link"
 
     /** The tools to mount on every hop of an interview turn. */
     val all: List<BuddyToolSpecDto> by lazy {
@@ -54,7 +53,7 @@ internal object InterviewToolSpecs {
     private fun recordsFields() =
         toolFields(
             ToolField(QUESTION, "The question as you would ask it."),
-            ToolField(PROBE_ID, "The id of the probe it is about."),
+            ToolField(PROBE_ID, "The id of the probe it is about, such as P3."),
             required = listOf(QUESTION),
         )
 
@@ -63,8 +62,7 @@ internal object InterviewToolSpecs {
             ToolField(QUESTION, "The question as it was asked."),
             ToolField(ANSWER, "Their answer in their own words."),
             ToolField(CONFIDENCE, "How sure they were.", values = AnswerConfidence.entries.map { it.wire }),
-            ToolField(PROBE_ID, "The id of the probe it is about."),
-            ToolField(LINK, "The probe's link, exactly as the probe gave it."),
+            ToolField(PROBE_ID, "The id of the probe it is about, such as P3."),
             required = listOf(QUESTION, ANSWER),
         )
 

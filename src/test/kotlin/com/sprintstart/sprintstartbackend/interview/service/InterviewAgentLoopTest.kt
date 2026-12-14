@@ -80,7 +80,7 @@ class InterviewAgentLoopTest {
 
         val events = runLoop()
 
-        assertThat(events.map { it.type }).containsExactly("tool_use", "token", "done")
+        assertThat(events.map { it.type }).containsExactly("reset", "tool_use", "token", "done")
         val toolMessage = sent.last().messages.last()
         assertThat(toolMessage.role).isEqualTo("tool")
         assertThat(toolMessage.content).isEqualTo("""{"files":[]}""")

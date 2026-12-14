@@ -30,6 +30,19 @@ data class InterviewAnswerResponse(
     val recordedAt: Instant,
 )
 
+/**
+ * How far an interview has come through the lines the agent was handed.
+ *
+ * @property probes How many lines were handed to the agent to ask about.
+ * @property answered How many of them the leaver answered.
+ * @property open The lines handed out and not answered.
+ */
+data class InterviewProgressResponse(
+    val probes: Int,
+    val answered: Int,
+    val open: Int,
+)
+
 /** A session with what was said and recorded in it. */
 data class InterviewSessionResponse(
     val id: UUID,
@@ -38,6 +51,7 @@ data class InterviewSessionResponse(
     val endedAt: Instant?,
     val messages: List<InterviewMessageResponse>,
     val answers: List<InterviewAnswerResponse>,
+    val progress: InterviewProgressResponse,
 )
 
 /** The leaver's own departure and its latest session, if the interview was started. */
