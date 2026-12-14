@@ -57,6 +57,7 @@ data class BuddyAgentMessageDto(
     @SerialName("reasoning_details") val reasoningDetails: List<JsonObject> = emptyList(),
 ) {
     companion object {
+        const val ROLE_SYSTEM = "system"
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
         const val ROLE_TOOL = "tool"
