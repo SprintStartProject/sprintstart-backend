@@ -5,6 +5,7 @@ import com.sprintstart.sprintstartbackend.assistant.external.BuddyStreamEvent
 import com.sprintstart.sprintstartbackend.assistant.external.endFailureWithErrorEvent
 import com.sprintstart.sprintstartbackend.interview.model.InterviewSessionId
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewMessage
+import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
 import com.sprintstart.sprintstartbackend.interview.model.enums.MessageRole
 import com.sprintstart.sprintstartbackend.interview.model.enums.SessionStatus
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewMessageRepository
@@ -35,9 +36,17 @@ class InterviewChatService(
     /**
      * Stores [content] as the leaver's next message and streams the agent's reply.
      *
+     * @param origin Who is saying [content]; what the interview records from it is proposed rather than confirmed
+     * when it is the leaver's agent.
+     *
      * @throws ResponseStatusException 404 if the caller has no such session; 409 if it was ended.
      */
-    fun send(caller: AuthId, id: InterviewSessionId, content: String): Flow<BuddyStreamEvent> {
+    fun send(
+        caller: AuthId,
+        id: InterviewSessionId,
+        content: String,
+        origin: AnswerOrigin = AnswerOrigin.LEAVER,
+    ): Flow<BuddyStreamEvent> {
         val (departure, session) = sessions.sessionOf(caller, id)
         if (session.status != SessionStatus.OPEN) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "This interview session has ended")
@@ -45,7 +54,7 @@ class InterviewChatService(
         val history = messages.findAllBySessionIdOrderByOrdinalAsc(id.value).takeLast(WINDOW)
         save(id, MessageRole.USER, content)
 
-        val context = InterviewToolContext(ProjectId(departure.projectId), UserId(departure.memberId), id)
+        val context = InterviewToolContext(ProjectId(departure.projectId), UserId(departure.memberId), id, origin)
         val carried = history.map { BuddyAgentMessageDto(role = it.role.agentRole(), content = it.content) } +
             BuddyAgentMessageDto(role = BuddyAgentMessageDto.ROLE_USER, content = content)
         return flow {

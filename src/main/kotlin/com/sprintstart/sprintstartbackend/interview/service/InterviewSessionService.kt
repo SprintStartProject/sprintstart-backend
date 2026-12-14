@@ -99,6 +99,19 @@ class InterviewSessionService(
     )
 
     /**
+     * The caller's session, when it can still be talked in.
+     *
+     * @throws ResponseStatusException 404 if the caller has no such session; 409 if it was ended.
+     */
+    @Transactional(readOnly = true)
+    fun openSession(caller: AuthId, id: InterviewSessionId): InterviewSessionId {
+        if (sessionOf(caller, id).second.status != SessionStatus.OPEN) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "This interview session has ended")
+        }
+        return id
+    }
+
+    /**
      * Ends a session and moves the departure on to `KNOWLEDGE_ADDED`.
      *
      * Ending a session that is already ended changes nothing.
