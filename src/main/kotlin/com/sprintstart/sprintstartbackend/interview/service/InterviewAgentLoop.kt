@@ -39,35 +39,48 @@ class InterviewAgentLoop(
         history: List<BuddyAgentMessageDto>,
         shown: StringBuilder,
     ) {
+        val watch = InterviewTurnWatch(history)
         var messages = history
         var answer: String? = null
         var hop = 0
         while (answer == null && hop < MAX_HOPS) {
             hop++
             val response = relayAgentTurn(agentAiClient.buddyAgentTurnStream(request(context, messages)), shown)
-            if (response.final) {
+            val correction = if (response.final) watch.correction(response.text) else null
+            if (response.final && correction == null) {
                 answer = response.text
             } else {
                 emit(BuddyStreamEvent(type = BuddyStreamEventType.RESET))
                 shown.setLength(0)
-                messages = response.messages + answerToolCalls(response, context)
+                messages = response.messages + followUp(response, context, watch, correction)
             }
         }
         completeReply(answer, shown)
         emitCitationsAndDone(emptyList())
     }
 
+    private suspend fun FlowCollector<BuddyStreamEvent>.followUp(
+        response: BuddyAgentResponse,
+        context: InterviewToolContext,
+        watch: InterviewTurnWatch,
+        correction: String?,
+    ): List<BuddyAgentMessageDto> =
+        if (correction == null) {
+            answerToolCalls(response, context, watch)
+        } else {
+            listOf(BuddyAgentMessageDto(role = BuddyAgentMessageDto.ROLE_SYSTEM, content = correction))
+        }
+
     private suspend fun FlowCollector<BuddyStreamEvent>.answerToolCalls(
         response: BuddyAgentResponse,
         context: InterviewToolContext,
+        watch: InterviewTurnWatch,
     ): List<BuddyAgentMessageDto> =
         response.pendingToolCalls.map { call ->
             emit(toolUseEvent(call.name))
-            BuddyAgentMessageDto(
-                role = BuddyAgentMessageDto.ROLE_TOOL,
-                content = runTool(call, context),
-                toolCallId = call.id,
-            )
+            val result = runTool(call, context)
+            watch.saw(call, result)
+            BuddyAgentMessageDto(role = BuddyAgentMessageDto.ROLE_TOOL, content = result, toolCallId = call.id)
         }
 
     private suspend fun runTool(call: BuddyToolCallDto, context: InterviewToolContext): String {

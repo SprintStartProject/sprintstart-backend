@@ -12,6 +12,7 @@ import com.sprintstart.sprintstartbackend.shared.ids.UserId
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -137,5 +138,67 @@ class InterviewAgentLoopTest {
 
         assertThat(events.last().type).isEqualTo("done")
         assertThat(shown).isNotBlank()
+    }
+
+    @Test
+    fun `a reply that claims a recording nobody made is dropped and the agent is told`() = runTest {
+        every { tools.specs() } returns listOf(spec)
+        val sent = mutableListOf<BuddyAgentRequest>()
+        every { ai.buddyAgentTurnStream(capture(sent)) } returnsMany
+            listOf(final("Recorded. Let me check what is left."), final("Why 640?"))
+        val shown = StringBuilder()
+
+        val events = runLoop(shown)
+
+        assertThat(events.map { it.type }).containsExactly("token", "reset", "token", "done")
+        assertThat(shown.toString()).isEqualTo("Why 640?")
+        with(sent.last().messages.last()) {
+            assertThat(role).isEqualTo("system")
+            assertThat(content).contains("record_answer")
+        }
+    }
+
+    @Test
+    fun `a claim that record_answer backed in the same turn is shown as it is`() = runTest {
+        every { tools.specs() } returns listOf(spec)
+        every { tools.handles("record_answer") } returns true
+        coEvery { tools.run(any(), context) } returns """{"recorded":true,"id":"a1"}"""
+        every { ai.buddyAgentTurnStream(any()) } returnsMany
+            listOf(asking("record_answer"), final("Recorded. Why 640?"))
+        val shown = StringBuilder()
+
+        runLoop(shown)
+
+        assertThat(shown.toString()).isEqualTo("Recorded. Why 640?")
+        verify(exactly = 2) { ai.buddyAgentTurnStream(any()) }
+    }
+
+    @Test
+    fun `the agent is corrected once, then what it says is shown`() = runTest {
+        every { tools.specs() } returns listOf(spec)
+        every { ai.buddyAgentTurnStream(any()) } answers { final("Recorded.") }
+        val shown = StringBuilder()
+
+        runLoop(shown)
+
+        assertThat(shown.toString()).isEqualTo("Recorded.")
+        verify(exactly = 2) { ai.buddyAgentTurnStream(any()) }
+    }
+
+    @Test
+    fun `an answer the person confirmed is saved in the turn, the agent is made to`() = runTest {
+        every { tools.specs() } returns listOf(spec)
+        val readBack = BuddyAgentMessageDto(role = "assistant", content = "So 640 is the limit. Is that right?")
+        val confirmed = listOf(readBack, BuddyAgentMessageDto(role = "user", content = "Yes, that is right."))
+        val sent = mutableListOf<BuddyAgentRequest>()
+        every { ai.buddyAgentTurnStream(capture(sent)) } returnsMany
+            listOf(final("Next: line 92. Why?"), final("Recorded. Next: line 92. Why?"))
+
+        flow { with(loop) { run(context, confirmed, StringBuilder()) } }.toList()
+
+        with(sent.last().messages.last()) {
+            assertThat(role).isEqualTo("system")
+            assertThat(content).contains("read-back")
+        }
     }
 }
