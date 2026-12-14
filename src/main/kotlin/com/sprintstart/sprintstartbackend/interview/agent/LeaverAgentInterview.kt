@@ -66,9 +66,13 @@ class LeaverAgentInterview(
 
     private suspend fun converse(caller: AuthId, session: InterviewSessionId, connection: LeaverAgentConnection) {
         var said = OPENING
-        repeat(MAX_TURNS) {
+        repeat(MAX_TURNS) { _ ->
             val events = chat.send(caller, session, said, AnswerOrigin.AGENT).toList()
-            if (events.any { it.type == BuddyStreamEventType.ERROR }) throw AgentRunStopped("The interviewer failed")
+            if (events.any { event -> event.type == BuddyStreamEventType.ERROR }) {
+                throw AgentRunStopped(
+                    "The interviewer failed",
+                )
+            }
             val question = lastQuestion(session) ?: return
             said = agent.ask(connection, question)
         }
