@@ -229,4 +229,26 @@ class LeaverInterviewController(
         sessions.session(AuthId(jwt.subject), sessionId)
         return agentInterview.stateOf(sessionId)
     }
+
+    @Operation(
+        summary = "Follow the interview of my agent as it happens",
+        description = "Streams the state of the run once when the call is made, and again after every turn, until " +
+            "the run is over. Each event only says that something changed: read the session again for the words.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "The states of the run, streamed"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "404", description = "The caller has no such session"),
+        ],
+    )
+    @GetMapping("/sessions/{sessionId}/agent-run/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    @PreAuthorize("hasRole('USER')")
+    fun agentRunEvents(
+        @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable sessionId: InterviewSessionId,
+    ): Flow<AgentRunResponse> {
+        sessions.session(AuthId(jwt.subject), sessionId)
+        return agentInterview.changes(sessionId)
+    }
 }

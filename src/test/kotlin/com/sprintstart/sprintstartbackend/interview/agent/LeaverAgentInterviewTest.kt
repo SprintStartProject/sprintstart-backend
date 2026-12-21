@@ -13,6 +13,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -35,7 +36,7 @@ class LeaverAgentInterviewTest {
     private val messages = mockk<InterviewMessageRepository>()
     private val agent = mockk<LeaverAgent>()
     private val guard = mockk<AgentUrlGuard>()
-    private val runs = AgentRuns()
+    private val runs = spyk(AgentRuns())
     private val interview = LeaverAgentInterview(
         chat,
         messages,
@@ -79,6 +80,16 @@ class LeaverAgentInterviewTest {
         verify { chat.send(caller, session, "The provider endpoint limit", AnswerOrigin.AGENT) }
         assertThat(interview.stateOf(session).running).isFalse()
         assertThat(interview.stateOf(session).failure).isNull()
+    }
+
+    @Test
+    fun `every turn is announced to whoever follows the run`() {
+        theInterviewerSays("Why A?", "Why B?", "Thank you.", "Thank you.")
+        coEvery { agent.ask(any(), any()) } returns "Because"
+
+        interview.start(caller, session, connection)
+
+        verify(exactly = 4) { runs.progressed(session) }
     }
 
     @Test

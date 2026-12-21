@@ -47,6 +47,9 @@ class LeaverAgentInterview(
     /** What the run of [session] is doing. */
     fun stateOf(session: InterviewSessionId) = runs.stateOf(session)
 
+    /** What the run of [session] is doing now and after every step, until it is over. */
+    fun changes(session: InterviewSessionId) = runs.changes(session)
+
     private suspend fun run(caller: AuthId, session: InterviewSessionId, connection: LeaverAgentConnection) {
         var failure: String? = UNEXPECTED
         try {
@@ -69,6 +72,7 @@ class LeaverAgentInterview(
         var silent = false
         repeat(MAX_TURNS) { _ ->
             val events = chat.send(caller, session, said, AnswerOrigin.AGENT).toList()
+            runs.progressed(session)
             if (events.any { event -> event.type == BuddyStreamEventType.ERROR }) {
                 throw AgentRunStopped(
                     "The interviewer failed",
