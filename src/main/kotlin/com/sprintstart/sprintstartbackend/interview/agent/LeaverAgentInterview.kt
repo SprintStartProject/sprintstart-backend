@@ -66,6 +66,7 @@ class LeaverAgentInterview(
 
     private suspend fun converse(caller: AuthId, session: InterviewSessionId, connection: LeaverAgentConnection) {
         var said = OPENING
+        var silent = false
         repeat(MAX_TURNS) { _ ->
             val events = chat.send(caller, session, said, AnswerOrigin.AGENT).toList()
             if (events.any { event -> event.type == BuddyStreamEventType.ERROR }) {
@@ -73,12 +74,19 @@ class LeaverAgentInterview(
                     "The interviewer failed",
                 )
             }
-            val question = lastQuestion(session) ?: return
-            said = agent.ask(connection, question)
+            val question = lastQuestion(session)
+            if (question == null && silent) return
+            silent = question == null
+            said = question?.let { agent.ask(connection, it) } ?: CONTINUE
         }
     }
 
-    /** The interviewer's last message when it asks something; null when it is only closing the interview. */
+    /**
+     * The interviewer's last message when it asks something; null when it asks nothing.
+     *
+     * A message without a question is either the close of the interview or only an announcement such as
+     * "let me record that", so [converse] says [CONTINUE] once before it takes silence for the end.
+     */
     private fun lastQuestion(session: InterviewSessionId): String? =
         messages
             .findAllBySessionIdOrderByOrdinalAsc(session.value)
@@ -89,6 +97,9 @@ class LeaverAgentInterview(
     private companion object {
         /** What the interviewer hears first, in the place of the leaver's greeting. */
         const val OPENING = "Hello. I am ready for your questions."
+
+        /** What the interviewer hears when its last message asked nothing, so an announcement does not end the run. */
+        const val CONTINUE = "Please go on with your next question."
 
         const val UNEXPECTED = "The run stopped unexpectedly"
 

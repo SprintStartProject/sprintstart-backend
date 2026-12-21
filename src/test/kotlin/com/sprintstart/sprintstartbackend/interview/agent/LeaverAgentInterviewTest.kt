@@ -10,9 +10,11 @@ import com.sprintstart.sprintstartbackend.interview.repository.InterviewMessageR
 import com.sprintstart.sprintstartbackend.interview.service.InterviewChatService
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +71,7 @@ class LeaverAgentInterviewTest {
 
     @Test
     fun `the agent's answer goes back to the interviewer as the next thing the leaver says`() {
-        theInterviewerSays("Why is maxBatch 640?", "Thank you, that is everything.")
+        theInterviewerSays("Why is maxBatch 640?", "Thank you, that is everything.", "Thank you, that is everything.")
         coEvery { agent.ask(connection, "Why is maxBatch 640?") } returns "The provider endpoint limit"
 
         interview.start(caller, session, connection)
@@ -81,7 +83,7 @@ class LeaverAgentInterviewTest {
 
     @Test
     fun `the first thing the interviewer hears is that the leaver is ready`() {
-        theInterviewerSays("Thank you, that is everything.")
+        theInterviewerSays("Thank you, that is everything.", "Thank you, that is everything.")
 
         interview.start(caller, session, connection)
 
@@ -89,7 +91,44 @@ class LeaverAgentInterviewTest {
         coVerifyNoAsk()
     }
 
-    private fun coVerifyNoAsk() = io.mockk.coVerify(exactly = 0) { agent.ask(any(), any()) }
+    private fun coVerifyNoAsk() = coVerify(exactly = 0) { agent.ask(any(), any()) }
+
+    @Test
+    fun `a message that only announces what comes next gets a nudge and the interview goes on`() {
+        theInterviewerSays("Let me record that.", "Why is the limit 7?", "Thank you.", "Thank you.")
+        coEvery { agent.ask(connection, "Why is the limit 7?") } returns "The provider allows seven"
+
+        interview.start(caller, session, connection)
+
+        verifyOrder {
+            chat.send(caller, session, match { "go on" in it }, AnswerOrigin.AGENT)
+            chat.send(caller, session, "The provider allows seven", AnswerOrigin.AGENT)
+        }
+        coVerify(exactly = 1) { agent.ask(connection, "Why is the limit 7?") }
+        assertThat(interview.stateOf(session).failure).isNull()
+    }
+
+    @Test
+    fun `two messages in a row without a question end the run`() {
+        theInterviewerSays("Thank you, that is everything.", "Thank you again.")
+
+        interview.start(caller, session, connection)
+
+        verify(exactly = 2) { chat.send(caller, session, any(), AnswerOrigin.AGENT) }
+        coVerifyNoAsk()
+        assertThat(interview.stateOf(session).running).isFalse()
+    }
+
+    @Test
+    fun `a question gives the next silent message its own nudge`() {
+        theInterviewerSays("Why A?", "Noted.", "Why B?", "Noted.", "Noted.")
+        coEvery { agent.ask(any(), any()) } returns "Because"
+
+        interview.start(caller, session, connection)
+
+        verify(exactly = 2) { chat.send(caller, session, match { "go on" in it }, AnswerOrigin.AGENT) }
+        coVerify(exactly = 2) { agent.ask(any(), any()) }
+    }
 
     @Test
     fun `the run stops after a fixed number of turns`() {
