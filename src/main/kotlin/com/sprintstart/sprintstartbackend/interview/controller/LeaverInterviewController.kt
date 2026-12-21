@@ -108,7 +108,7 @@ class LeaverInterviewController(
             ApiResponse(responseCode = "400", description = "The message is blank or too long"),
             ApiResponse(responseCode = "401", description = "Authentication required"),
             ApiResponse(responseCode = "404", description = "The caller has no such session"),
-            ApiResponse(responseCode = "409", description = "The session has ended"),
+            ApiResponse(responseCode = "409", description = "The session has ended or the agent is answering"),
         ],
     )
     @ResponseStatus(HttpStatus.OK)
@@ -118,7 +118,12 @@ class LeaverInterviewController(
         @Parameter(hidden = true) @AuthenticationPrincipal jwt: Jwt,
         @PathVariable sessionId: InterviewSessionId,
         @Valid @RequestBody request: SendInterviewMessageRequest,
-    ): Flow<BuddyStreamEvent> = chat.send(AuthId(jwt.subject), sessionId, request.content)
+    ): Flow<BuddyStreamEvent> {
+        val caller = AuthId(jwt.subject)
+        sessions.session(caller, sessionId)
+        agentInterview.refuseWhileRunning(sessionId)
+        return chat.send(caller, sessionId, request.content)
+    }
 
     @Operation(
         summary = "End one of my interview sessions",

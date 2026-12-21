@@ -208,6 +208,24 @@ class LeaverAgentInterviewTest {
     }
 
     @Test
+    fun `the leaver is refused while their agent answers`() {
+        runs.begin(session)
+
+        assertThatThrownBy { interview.refuseWhileRunning(session) }
+            .isInstanceOf(ResponseStatusException::class.java)
+            .extracting { (it as ResponseStatusException).statusCode }
+            .isEqualTo(HttpStatus.CONFLICT)
+    }
+
+    @Test
+    fun `the leaver is not refused when no run goes on`() {
+        runs.begin(session)
+        runs.finish(session)
+
+        interview.refuseWhileRunning(session)
+    }
+
+    @Test
     fun `a second run cannot start while one goes on`() {
         runs.begin(session)
 

@@ -21,19 +21,26 @@ import com.sprintstart.sprintstartbackend.interview.service.InterviewSessionServ
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import io.mockk.every
 import io.mockk.verify
+import kotlinx.coroutines.flow.flowOf
+import org.hamcrest.Matchers.containsString
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.request
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.web.server.ResponseStatusException
 import java.time.Instant
 import java.util.UUID
 
@@ -189,6 +196,54 @@ class LeaverInterviewControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.running").value(false))
             .andExpect(jsonPath("$.failure").value("Your agent could not be asked"))
+    }
+
+    @Test
+    fun `a leaver follows the run of their agent as events until it is over`() {
+        every { service.session(AuthId("hiro-sub"), InterviewSessionId(sessionId)) } returns session
+        every { agentInterview.changes(InterviewSessionId(sessionId)) } returns
+            flowOf(AgentRunResponse(running = true), AgentRunResponse(running = false, failure = "stopped"))
+
+        val started = mockMvc
+            .perform(get("/api/v1/me/interview/sessions/$sessionId/agent-run/events").with(userJwt))
+            .andExpect(request().asyncStarted())
+            .andReturn()
+
+        mockMvc
+            .perform(asyncDispatch(started))
+            .andExpect(status().isOk)
+            .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+            .andExpect(content().string(containsString("\"running\":true")))
+            .andExpect(content().string(containsString("\"failure\":\"stopped\"")))
+    }
+
+    @Test
+    fun `nobody follows the run of a session that is not theirs`() {
+        every { service.session(AuthId("hiro-sub"), InterviewSessionId(sessionId)) } throws
+            ResponseStatusException(HttpStatus.NOT_FOUND)
+
+        mockMvc
+            .perform(get("/api/v1/me/interview/sessions/$sessionId/agent-run/events").with(userJwt))
+            .andExpect(status().isNotFound)
+
+        verify(exactly = 0) { agentInterview.changes(any()) }
+    }
+
+    @Test
+    fun `the leaver cannot write while their agent answers`() {
+        every { service.session(AuthId("hiro-sub"), InterviewSessionId(sessionId)) } returns session
+        every { agentInterview.refuseWhileRunning(InterviewSessionId(sessionId)) } throws
+            ResponseStatusException(HttpStatus.CONFLICT, "Your agent is answering")
+
+        mockMvc
+            .perform(
+                post("/api/v1/me/interview/sessions/$sessionId/messages")
+                    .with(userJwt)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"content":"hello"}"""),
+            ).andExpect(status().isConflict)
+
+        verify(exactly = 0) { chat.send(any(), any(), any(), any()) }
     }
 
     @Test

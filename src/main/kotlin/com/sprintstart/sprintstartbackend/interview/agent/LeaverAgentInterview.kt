@@ -47,6 +47,18 @@ class LeaverAgentInterview(
     /** What the run of [session] is doing. */
     fun stateOf(session: InterviewSessionId) = runs.stateOf(session)
 
+    /**
+     * Refuses a message of the leaver while their agent is answering in [session], so two speakers do not talk into
+     * one interview at the same time.
+     *
+     * @throws ResponseStatusException 409 while a run goes on.
+     */
+    fun refuseWhileRunning(session: InterviewSessionId) {
+        if (runs.stateOf(session).running) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Your agent is answering the interview")
+        }
+    }
+
     /** What the run of [session] is doing now and after every step, until it is over. */
     fun changes(session: InterviewSessionId) = runs.changes(session)
 
