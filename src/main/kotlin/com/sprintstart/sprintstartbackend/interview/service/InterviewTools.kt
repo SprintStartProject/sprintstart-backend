@@ -2,6 +2,7 @@ package com.sprintstart.sprintstartbackend.interview.service
 
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolCallDto
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolSpecDto
+import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewEvidenceApi
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Component
 import java.time.Clock
 
@@ -28,8 +30,9 @@ class InterviewTools(
     private val answers: InterviewAnswerRepository,
     private val book: InterviewProbeBook,
     clock: Clock,
+    events: ApplicationEventPublisher,
 ) {
-    private val keeper = AnswerKeeper(answers, clock)
+    private val keeper = AnswerKeeper(answers, clock) { events.publishEvent(AnswerConfirmed(InterviewAnswerId(it))) }
 
     /** The tools to mount on every hop of an interview turn. */
     fun specs(): List<BuddyToolSpecDto> = InterviewToolSpecs.all

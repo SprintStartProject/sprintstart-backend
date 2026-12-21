@@ -9,11 +9,15 @@ import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureR
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureKnowledgeResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.KnowledgeLineResponse
+import com.sprintstart.sprintstartbackend.interview.service.AnswerPublisher
 import com.sprintstart.sprintstartbackend.interview.service.DepartureKnowledgeService
 import com.sprintstart.sprintstartbackend.interview.service.DepartureService
+import com.sprintstart.sprintstartbackend.interview.service.PublishResult
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import com.sprintstart.sprintstartbackend.user.external.security.ProjectAuthorization
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.verify
 import org.junit.jupiter.api.Test
@@ -25,9 +29,11 @@ import org.springframework.http.MediaType
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.request
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Instant
 import java.time.LocalDate
@@ -45,6 +51,9 @@ class DepartureControllerTest {
 
     @MockkBean
     private lateinit var knowledge: DepartureKnowledgeService
+
+    @MockkBean
+    private lateinit var publisher: AnswerPublisher
 
     @MockkBean(name = "projectAuth")
     private lateinit var projectAuthorization: ProjectAuthorization
@@ -145,5 +154,33 @@ class DepartureControllerTest {
             .andExpect(status().isForbidden)
 
         verify(exactly = 0) { knowledge.knowledge(any(), any()) }
+    }
+
+    private val publishPath
+        get() = "/api/v1/projects/$projectId/offboarding/departures/${departure.id}/knowledge/publish"
+
+    @Test
+    fun `a manager makes the confirmed lines of a leaver searchable`() {
+        every { projectAuthorization.canManageProject(any(), projectId) } returns true
+        coEvery { publisher.publishDeparture(ProjectId(projectId), DepartureId(departure.id)) } returns
+            PublishResult(published = 3, failed = 1)
+
+        val started = mockMvc.perform(post(publishPath).with(pmJwt)).andExpect(request().asyncStarted()).andReturn()
+
+        mockMvc
+            .perform(asyncDispatch(started))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.published").value(3))
+            .andExpect(jsonPath("$.failed").value(1))
+    }
+
+    @Test
+    fun `somebody who does not manage the project cannot publish a leaver's knowledge`() {
+        every { projectAuthorization.canManageProject(any(), projectId) } returns false
+
+        val started = mockMvc.perform(post(publishPath).with(pmJwt)).andExpect(request().asyncStarted()).andReturn()
+
+        mockMvc.perform(asyncDispatch(started)).andExpect(status().isForbidden)
+        coVerify(exactly = 0) { publisher.publishDeparture(any(), any()) }
     }
 }

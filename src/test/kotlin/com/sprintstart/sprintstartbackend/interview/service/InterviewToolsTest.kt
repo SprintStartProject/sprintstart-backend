@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.context.ApplicationEventPublisher
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -47,7 +48,9 @@ class InterviewToolsTest {
     private val evidence = mockk<InterviewEvidenceApi>()
     private val answers = mockk<InterviewAnswerRepository>()
     private val issued = mockk<IssuedProbeRepository>()
-    private val tools = InterviewTools(evidence, answers, InterviewProbeBook(issued), Clock.fixed(now, ZoneOffset.UTC))
+    private val events = mockk<ApplicationEventPublisher>(relaxed = true)
+    private val tools =
+        InterviewTools(evidence, answers, InterviewProbeBook(issued), Clock.fixed(now, ZoneOffset.UTC), events)
 
     private val probe = InterviewProbe(
         "src/Retry.kt:12",
@@ -381,6 +384,24 @@ class InterviewToolsTest {
         }
 
         assertThat(stored).hasSize(1)
+    }
+
+    @Test
+    fun `an answer the leaver gives is confirmed and announced for the corpus`() = runTest {
+        stubRecording()
+
+        recordP1("Seven", byAgent = false)
+
+        verify(exactly = 1) { events.publishEvent(match<Any> { it is AnswerConfirmed }) }
+    }
+
+    @Test
+    fun `an answer of the leaver's agent is only proposed and not announced`() = runTest {
+        stubRecording()
+
+        recordP1("Seven", byAgent = true)
+
+        verify(exactly = 0) { events.publishEvent(any<Any>()) }
     }
 
     @Test

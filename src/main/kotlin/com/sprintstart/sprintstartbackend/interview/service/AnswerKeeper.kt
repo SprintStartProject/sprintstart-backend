@@ -9,6 +9,7 @@ import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import kotlinx.serialization.json.JsonObject
 import java.time.Clock
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -17,10 +18,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Reading the answers kept so far and saving the new one happen under one lock per session, so two calls for the
  * same probe at the same moment cannot both find nothing and both add a row. The lock is in this process only,
  * which is how the backend runs; a second instance would need a unique constraint in the database.
+ *
+ * [onConfirmed] hears of every answer stored as confirmed, which is the leaver's own.
  */
 internal class AnswerKeeper(
     private val answers: InterviewAnswerRepository,
     private val clock: Clock,
+    private val onConfirmed: (UUID) -> Unit,
 ) {
     private val locks = ConcurrentHashMap<InterviewSessionId, Any>()
 
@@ -57,6 +61,7 @@ internal class AnswerKeeper(
                 status = startingStatus(context.origin)
             },
         )
+        if (stored.status == AnswerStatus.CONFIRMED) onConfirmed(requireNotNull(stored.id))
         return recordedResult(stored, replaced != null)
     }
 }

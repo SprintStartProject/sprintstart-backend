@@ -8,6 +8,7 @@ import com.sprintstart.sprintstartbackend.interview.model.mapper.toResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -17,12 +18,14 @@ import org.springframework.web.server.ResponseStatusException
  * The leaving member's decision on what their agent answered for them.
  *
  * An answer of the agent is only proposed. It counts as knowledge taken once the leaver confirms it, with or
- * without rewording, and counts for nothing once they reject it.
+ * without rewording, and counts for nothing once they reject it. A confirmed answer is announced, so that it is
+ * made searchable.
  */
 @Service
 class AnswerReviewService(
     private val sessions: InterviewSessionService,
     private val answers: InterviewAnswerRepository,
+    private val events: ApplicationEventPublisher,
 ) {
     /**
      * Confirms an answer the agent proposed, with the leaver's rewording when they gave one.
@@ -35,8 +38,11 @@ class AnswerReviewService(
     fun confirm(caller: AuthId, id: InterviewAnswerId, reworded: String?): InterviewAnswerResponse {
         val answer = ownAnswer(caller, id)
         if (answer.status == AnswerStatus.REJECTED) throw rejected()
-        reworded?.trim()?.takeIf { it.isNotEmpty() }?.let { answer.answer = it }
+        val words = reworded?.trim()?.takeIf { it.isNotEmpty() }
+        val changed = answer.status != AnswerStatus.CONFIRMED || (words != null && words != answer.answer)
+        words?.let { answer.answer = it }
         answer.status = AnswerStatus.CONFIRMED
+        if (changed) events.publishEvent(AnswerConfirmed(id))
         return answer.toResponse()
     }
 
