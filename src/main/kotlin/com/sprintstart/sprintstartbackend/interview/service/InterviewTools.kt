@@ -104,11 +104,14 @@ class InterviewTools(
         val given = call.textArgument(InterviewToolSpecs.PROBE_ID)
         val probe = probeNamed(given, context)
         if (given.isNotEmpty() && probe == null) return unknownProbe(given)
+        val question = call.textArgument(InterviewToolSpecs.QUESTION)
+        val fitting = probe?.let { probeFittingQuestion(question, it, book.all(context.session)) }
+        if (probe != null && fitting != null) return toolFailure(misfiledAnswer(probe, fitting))
         val stored = answers.save(
             InterviewAnswer(
                 sessionId = context.session.value,
                 probeRef = probe?.place,
-                question = call.textArgument(InterviewToolSpecs.QUESTION),
+                question = question,
                 answer = answer,
                 confidence = AnswerConfidence.fromWire(call.textArgument(InterviewToolSpecs.CONFIDENCE)),
                 link = probe?.link,

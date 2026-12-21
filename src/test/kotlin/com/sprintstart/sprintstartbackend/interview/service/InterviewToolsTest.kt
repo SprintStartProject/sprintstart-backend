@@ -105,12 +105,12 @@ class InterviewToolsTest {
         assertThat(tools.run(call("departure_risk"), context)).contains("ties this person to files")
     }
 
-    private fun issuedProbe(number: Int, line: Int = 12) =
+    private fun issuedProbe(number: Int, line: Int = 12, path: String = "src/Retry.kt") =
         IssuedProbe(
             UUID.randomUUID(),
             session,
             number,
-            "src/Retry.kt",
+            path,
             line,
             "val max = 7",
             "Unexplained 7",
@@ -159,6 +159,7 @@ class InterviewToolsTest {
     @Test
     fun `a record keeps the answer, the confidence and the link the server handed out`() = runTest {
         every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns listOf(issuedProbe(1))
         val saved = slot<InterviewAnswer>()
         every { answers.save(capture(saved)) } answers { withId(firstArg()) }
 
@@ -180,6 +181,69 @@ class InterviewToolsTest {
             assertThat(link).isEqualTo(probe.link)
             assertThat(recordedAt).isEqualTo(now)
         }
+    }
+
+    @Test
+    fun `an answer filed under a probe in another file than its question is refused and says which probe fits`() =
+        runTest {
+            every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
+            every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns
+                listOf(issuedProbe(1), issuedProbe(2, line = 30, path = "src/Export.kt"))
+
+            val result = tools.run(
+                call(
+                    "record_answer",
+                    "question" to "In src/Export.kt, line 30: why 7?",
+                    "answer" to "The bank allows seven",
+                    "probe_id" to "P1",
+                ),
+                context,
+            )
+
+            assertThat(result).contains("\"error\"", "P1", "src/Retry.kt", "P2")
+            verify(exactly = 0) { answers.save(any()) }
+        }
+
+    @Test
+    fun `a question that names the probe's own file is recorded, also by file name alone`() = runTest {
+        every { issued.findBySessionIdAndNumber(session, 2) } returns issuedProbe(2, line = 30, path = "src/Export.kt")
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns
+            listOf(issuedProbe(1), issuedProbe(2, line = 30, path = "src/Export.kt"))
+        val saved = slot<InterviewAnswer>()
+        every { answers.save(capture(saved)) } answers { withId(firstArg()) }
+
+        val result = tools.run(
+            call(
+                "record_answer",
+                "question" to "Export.kt line 30: why 7?",
+                "answer" to "The bank allows seven",
+                "probe_id" to "P2",
+            ),
+            context,
+        )
+
+        assertThat(result).contains("\"recorded\":true")
+        assertThat(saved.captured.probeRef).isEqualTo("src/Export.kt:30")
+    }
+
+    @Test
+    fun `a question that names the probe's file and another file is still recorded`() = runTest {
+        every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns
+            listOf(issuedProbe(1), issuedProbe(2, line = 30, path = "src/Export.kt"))
+        every { answers.save(any()) } answers { withId(firstArg()) }
+
+        val result = tools.run(
+            call(
+                "record_answer",
+                "question" to "Retry.kt line 12 and Export.kt line 30 both use 7: why?",
+                "answer" to "One provider limit",
+                "probe_id" to "P1",
+            ),
+            context,
+        )
+
+        assertThat(result).contains("\"recorded\":true")
     }
 
     @Test
