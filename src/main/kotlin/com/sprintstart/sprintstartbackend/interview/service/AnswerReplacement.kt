@@ -13,15 +13,23 @@ internal fun startingStatus(origin: AnswerOrigin): AnswerStatus =
     if (origin == AnswerOrigin.AGENT) AnswerStatus.PROPOSED else AnswerStatus.CONFIRMED
 
 /**
- * The answer already kept for [probe] by the same speaker and still in the state a new one starts in.
+ * The answer already kept for [probe] that a new one from [origin] takes the place of.
  *
  * A model that carries only text from turn to turn records the same probe again and again; the later words take
- * the place of the earlier ones. An answer the leaver already confirmed or rejected is left alone.
+ * the place of the earlier ones. The leaver's agent replaces only its own proposal that waits for review. The
+ * leaver's own words replace the answer they confirmed, also when it began as a proposal of their agent. Nothing the
+ * leaver rejected is brought back.
  *
  * @param kept The answers of the session that were not rejected.
  */
 internal fun earlierAnswer(kept: List<InterviewAnswer>, probe: IssuedProbe, origin: AnswerOrigin): InterviewAnswer? =
-    kept.lastOrNull { it.probeRef == probe.place && it.origin == origin && it.status == startingStatus(origin) }
+    kept.lastOrNull { it.probeRef == probe.place && takenOver(it, origin) }
+
+private fun takenOver(earlier: InterviewAnswer, origin: AnswerOrigin): Boolean =
+    when (origin) {
+        AnswerOrigin.AGENT -> earlier.origin == AnswerOrigin.AGENT && earlier.status == AnswerStatus.PROPOSED
+        AnswerOrigin.LEAVER -> earlier.status == AnswerStatus.CONFIRMED
+    }
 
 /** What `record_answer` tells the agent once [kept] is stored, and whether it took the place of an earlier one. */
 internal fun recordedResult(kept: InterviewAnswer, replaced: Boolean): JsonObject =

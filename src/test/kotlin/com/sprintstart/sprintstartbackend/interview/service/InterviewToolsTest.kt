@@ -21,6 +21,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -30,6 +34,10 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class InterviewToolsTest {
     private val now = Instant.parse("2026-12-14T09:00:00Z")
@@ -333,6 +341,46 @@ class InterviewToolsTest {
         recordP1("A corrected answer", byAgent = false)
 
         assertThat(saved.single().status).isEqualTo(AnswerStatus.CONFIRMED)
+    }
+
+    @Test
+    fun `the leaver's own answer replaces a proposal of their agent that they confirmed`() = runTest {
+        val confirmed = earlier("src/Retry.kt:12", AnswerOrigin.AGENT, AnswerStatus.CONFIRMED)
+        val saved = stubRecording(confirmed)
+
+        recordP1("In my own words", byAgent = false)
+
+        assertThat(saved.single().id).isEqualTo(confirmed.id)
+        assertThat(saved.single().origin).isEqualTo(AnswerOrigin.LEAVER)
+        assertThat(saved.single().status).isEqualTo(AnswerStatus.CONFIRMED)
+    }
+
+    @Test
+    fun `two proposals for one probe at the same moment end up as one answer`() {
+        every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns listOf(issuedProbe(1))
+        val stored = CopyOnWriteArrayList<InterviewAnswer>()
+        val secondRead = CountDownLatch(1)
+        val reads = AtomicInteger()
+        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } answers {
+            if (reads.incrementAndGet() == 2) secondRead.countDown()
+            stored.toList()
+        }
+        every { answers.save(any()) } answers {
+            secondRead.await(1, TimeUnit.SECONDS)
+            firstArg<InterviewAnswer>().let { given -> if (given.id == null) withId(given) else given }.also { saved ->
+                stored.removeIf { it.id == saved.id }
+                stored += saved
+            }
+        }
+
+        runBlocking {
+            listOf("First", "Second")
+                .map { text -> async(Dispatchers.Default) { recordP1(text, byAgent = true) } }
+                .awaitAll()
+        }
+
+        assertThat(stored).hasSize(1)
     }
 
     @Test
