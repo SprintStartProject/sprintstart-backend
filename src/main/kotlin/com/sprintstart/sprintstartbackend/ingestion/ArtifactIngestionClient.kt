@@ -2,10 +2,12 @@ package com.sprintstart.sprintstartbackend.ingestion
 
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.AiArtifactSummaryRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.ArtifactProjectsAiSyncRequest
+import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.DocumentAiIngestRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.RunArtifactsAiSyncRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.AiArtifactSummaryStreamMessage
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.ArtifactIngestStatusAiResponse
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.ArtifactProjectsAiSyncResponse
+import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.DocumentAiIngestResponse
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.ProjectMembershipsDeletedAiResponse
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.response.RunArtifactsIngestResponse
 import com.sprintstart.sprintstartbackend.ingestion.model.exceptions.ArtifactSummaryAiException
@@ -58,6 +60,24 @@ class ArtifactIngestionClient(
                 .perform<RunArtifactsIngestResponse>()
         } catch (@Suppress("SwallowedException") e: WebClientException) {
             throw IngestionResponseException("Failed to ingest artifact (HTTP ${e.statusCode}): ${e.body}")
+        }
+
+    /**
+     * Indexes one free-standing document, outside the connector pipeline.
+     *
+     * @param body The document, its id and the projects that may retrieve it.
+     * @throws IngestionResponseException when the AI service returns a non-successful HTTP response.
+     */
+    suspend fun indexDocument(body: DocumentAiIngestRequest): DocumentAiIngestResponse =
+        try {
+            webClient
+                .post()
+                .uri(uri("/api/v1/ingest"))
+                .body(body)
+                .sync()
+                .perform<DocumentAiIngestResponse>()
+        } catch (e: WebClientException) {
+            throw IngestionResponseException("Failed to index the document (HTTP ${e.statusCode}): ${e.body}", e)
         }
 
     /**

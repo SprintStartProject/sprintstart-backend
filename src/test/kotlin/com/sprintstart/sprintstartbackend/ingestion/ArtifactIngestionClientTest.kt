@@ -2,6 +2,7 @@ package com.sprintstart.sprintstartbackend.ingestion
 
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.AiArtifactSummaryRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.ArtifactProjectsAiSyncRequest
+import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.DocumentAiIngestRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.dto.request.RunArtifactsAiSyncRequest
 import com.sprintstart.sprintstartbackend.ingestion.model.exceptions.ArtifactSummaryAiException
 import com.sprintstart.sprintstartbackend.ingestion.model.exceptions.IngestionResponseException
@@ -32,6 +33,7 @@ import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ArtifactIngestionClientTest {
     private val mockWebServer = MockWebServer()
@@ -202,5 +204,35 @@ class ArtifactIngestionClientTest {
         mockWebServer.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
 
         assertFailsWith<HttpTimeoutException> { client.fetchIngestStatus(listOf(UUID.randomUUID())) }
+    }
+
+    @Test
+    fun `indexDocument sends the document under its id and project to the ingest endpoint`() = runTest {
+        mockWebServer.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"artifact_id":"doc-1","chunk_count":1}"""),
+        )
+        val project = UUID.randomUUID()
+
+        client.indexDocument(DocumentAiIngestRequest("doc-1", "note.md", "# Note", listOf(project.toString())))
+
+        val request = mockWebServer.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/ingest", request.path)
+        val body = request.body.readUtf8()
+        assertTrue(body.contains(""""artifact_id":"doc-1""""), body)
+        assertTrue(body.contains(""""filename":"note.md""""), body)
+        assertTrue(body.contains(""""content":"# Note""""), body)
+        assertTrue(body.contains(""""projectIds":["$project"]"""), body)
+    }
+
+    @Test
+    fun `indexDocument turns a refusal into IngestionResponseException`() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(503).setBody("model down"))
+
+        val error = assertFailsWith<IngestionResponseException> {
+            client.indexDocument(DocumentAiIngestRequest("doc-1", "note.md", "# Note", emptyList()))
+        }
+
+        assertEquals("Failed to index the document (HTTP 503): model down", error.message)
     }
 }
