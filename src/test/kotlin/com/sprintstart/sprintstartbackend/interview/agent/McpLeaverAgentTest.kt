@@ -97,6 +97,16 @@ class McpLeaverAgentTest {
     }
 
     @Test
+    fun `an agent that cannot be reached is a failure that says so`() = runTest {
+        val address = url()
+        server.stop(0)
+
+        assertThatThrownBy { runBlocking { agent.ask(LeaverAgentConnection(address), "Why?") } }
+            .isInstanceOf(McpFailure::class.java)
+            .hasMessageContaining("could not be reached")
+    }
+
+    @Test
     fun `an address the guard refuses is never called`() {
         val strict = McpLeaverAgent(WebClient(HttpClient.newHttpClient(), Json), AgentUrlGuard(allowLocal = false))
 

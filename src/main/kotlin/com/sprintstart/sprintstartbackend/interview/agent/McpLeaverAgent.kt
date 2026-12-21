@@ -3,6 +3,7 @@ package com.sprintstart.sprintstartbackend.interview.agent
 import com.sprintstart.sprintstartbackend.shared.web.WebClient
 import com.sprintstart.sprintstartbackend.shared.web.WebClientException
 import org.springframework.stereotype.Component
+import java.io.IOException
 import java.time.Duration
 
 /**
@@ -26,6 +27,8 @@ class McpLeaverAgent(
             )
         } catch (e: WebClientException) {
             throw McpFailure("The agent answered with HTTP ${e.statusCode}", e)
+        } catch (e: IOException) {
+            throw McpFailure("The agent could not be reached: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
