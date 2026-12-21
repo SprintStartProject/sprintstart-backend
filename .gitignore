@@ -29,3 +29,4 @@ __pycache__/
 # Local parallel-work checkouts (per-developer, never committed)
 .worktrees/
 .worktreeinclude
+.kotlin/

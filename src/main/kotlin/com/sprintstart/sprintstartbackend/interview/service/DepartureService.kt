@@ -8,6 +8,7 @@ import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResp
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
 import com.sprintstart.sprintstartbackend.interview.repository.DepartureRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
+import com.sprintstart.sprintstartbackend.interview.repository.InterviewSessionRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import com.sprintstart.sprintstartbackend.user.external.ProjectMember
@@ -32,6 +33,7 @@ import com.sprintstart.sprintstartbackend.interview.model.mapper.toResponse as a
 class DepartureService(
     private val departures: DepartureRepository,
     private val answers: InterviewAnswerRepository,
+    private val sessions: InterviewSessionRepository,
     private val members: ProjectMembershipApi,
     private val users: UserApi,
     private val clock: Clock,
@@ -84,6 +86,27 @@ class DepartureService(
         request.step?.let { departure.step = it }
         val member = members.getProjectMembers(projectId.value).firstOrNull { it.userId == departure.memberId }
         return departure.toResponse(member)
+    }
+
+    /**
+     * Takes back a marking made by mistake.
+     *
+     * Refused once the interview has been started: the sittings and confirmed answers hang off the departure
+     * and would be lost or left without an owner.
+     *
+     * @throws ResponseStatusException 404 if the project has no such departure; 409 if its interview was started.
+     */
+    @Transactional
+    fun remove(projectId: ProjectId, departureId: DepartureId) {
+        val departure = departures.findByIdAndProjectId(departureId.value, projectId.value)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No departure ${departureId.value} on this project")
+        if (sessions.findFirstByDepartureIdOrderByStartedAtDesc(departureId.value) != null) {
+            throw ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "The interview has already been started, so the marking cannot be removed",
+            )
+        }
+        departures.delete(departure)
     }
 
     /**

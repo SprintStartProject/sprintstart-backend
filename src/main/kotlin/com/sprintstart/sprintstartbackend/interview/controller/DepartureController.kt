@@ -18,6 +18,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.security.access.prepost.PreAuthorize
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -136,4 +137,26 @@ class DepartureController(
         @PathVariable departureId: DepartureId,
         @RequestBody request: UpdateDepartureRequest,
     ): DepartureResponse = departureService.update(projectId, departureId, request)
+
+    @Operation(
+        summary = "Take back a departure",
+        description = "Removes a marking made by mistake, as long as the interview has not been started. " +
+            "PM/Admin of the project only.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "204", description = "Departure removed"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "403", description = "Not a manager of this project"),
+            ApiResponse(responseCode = "404", description = "The project has no such departure"),
+            ApiResponse(responseCode = "409", description = "The interview has already been started"),
+        ],
+    )
+    @DeleteMapping("/{departureId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAnyRole('ADMIN', 'PM') and @projectAuth.canManageProject(authentication, #projectId)")
+    fun remove(
+        @PathVariable projectId: ProjectId,
+        @PathVariable departureId: DepartureId,
+    ) = departureService.remove(projectId, departureId)
 }

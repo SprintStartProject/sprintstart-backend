@@ -3,12 +3,14 @@ package com.sprintstart.sprintstartbackend.interview.service
 import com.sprintstart.sprintstartbackend.interview.model.DepartureId
 import com.sprintstart.sprintstartbackend.interview.model.entity.Departure
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
+import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewSession
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
 import com.sprintstart.sprintstartbackend.interview.model.enums.DepartureStep
 import com.sprintstart.sprintstartbackend.interview.model.request.MarkDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.model.request.UpdateDepartureRequest
 import com.sprintstart.sprintstartbackend.interview.repository.DepartureRepository
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
+import com.sprintstart.sprintstartbackend.interview.repository.InterviewSessionRepository
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import com.sprintstart.sprintstartbackend.user.external.ProjectMember
@@ -35,9 +37,11 @@ class DepartureServiceTest {
     private val now = Instant.parse("2026-12-14T09:00:00Z")
     private val departures = mockk<DepartureRepository>()
     private val answers = mockk<InterviewAnswerRepository>()
+    private val sessions = mockk<InterviewSessionRepository>()
     private val members = mockk<ProjectMembershipApi>()
     private val users = mockk<UserApi>()
-    private val service = DepartureService(departures, answers, members, users, Clock.fixed(now, ZoneOffset.UTC))
+    private val service =
+        DepartureService(departures, answers, sessions, members, users, Clock.fixed(now, ZoneOffset.UTC))
 
     private val hiro = member("Hiro")
     private val manager = UUID.randomUUID()
@@ -210,6 +214,28 @@ class DepartureServiceTest {
         every { departures.findByIdAndProjectId(id, project.value) } returns null
 
         assertThat(statusOf { service.answers(project, DepartureId(id)) }).isEqualTo(HttpStatus.NOT_FOUND)
+    }
+
+    @Test
+    fun `a marking without an interview can be taken back`() {
+        val stored = departure(hiro)
+        every { departures.findByIdAndProjectId(stored.id!!, project.value) } returns stored
+        every { sessions.findFirstByDepartureIdOrderByStartedAtDesc(stored.id!!) } returns null
+        every { departures.delete(stored) } returns Unit
+
+        service.remove(project, DepartureId(stored.id!!))
+
+        verify { departures.delete(stored) }
+    }
+
+    @Test
+    fun `a departure whose interview was started stays`() {
+        val stored = departure(hiro)
+        every { departures.findByIdAndProjectId(stored.id!!, project.value) } returns stored
+        every { sessions.findFirstByDepartureIdOrderByStartedAtDesc(stored.id!!) } returns mockk<InterviewSession>()
+
+        assertThat(statusOf { service.remove(project, DepartureId(stored.id!!)) }).isEqualTo(HttpStatus.CONFLICT)
+        verify(exactly = 0) { departures.delete(any()) }
     }
 
     private fun statusOf(call: () -> Unit): HttpStatus {
