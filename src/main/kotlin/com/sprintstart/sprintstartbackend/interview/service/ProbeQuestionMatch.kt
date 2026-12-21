@@ -1,6 +1,7 @@
 package com.sprintstart.sprintstartbackend.interview.service
 
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The probe an answer belongs to when its [question] is about a different file than [named].
@@ -27,3 +28,7 @@ private fun String.names(path: String): Boolean = contains(path) || contains(pat
 internal fun misfiledAnswer(named: IssuedProbe, fitting: IssuedProbe): String =
     "Probe ${named.ref} is ${named.place}, but the question is about ${fitting.path}. " +
         "File this answer under ${fitting.ref}, or ask about ${named.path} first."
+
+/** The refusal `record_answer` gives when [question] belongs to another of the [handedOut] probes than [named]. */
+internal fun misfiledRefusal(question: String, named: IssuedProbe, handedOut: List<IssuedProbe>): JsonObject? =
+    probeFittingQuestion(question, named, handedOut)?.let { toolFailure(misfiledAnswer(named, it)) }

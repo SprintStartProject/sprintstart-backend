@@ -160,6 +160,7 @@ class InterviewToolsTest {
     fun `a record keeps the answer, the confidence and the link the server handed out`() = runTest {
         every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
         every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns listOf(issuedProbe(1))
+        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns emptyList()
         val saved = slot<InterviewAnswer>()
         every { answers.save(capture(saved)) } answers { withId(firstArg()) }
 
@@ -209,6 +210,7 @@ class InterviewToolsTest {
         every { issued.findBySessionIdAndNumber(session, 2) } returns issuedProbe(2, line = 30, path = "src/Export.kt")
         every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns
             listOf(issuedProbe(1), issuedProbe(2, line = 30, path = "src/Export.kt"))
+        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns emptyList()
         val saved = slot<InterviewAnswer>()
         every { answers.save(capture(saved)) } answers { withId(firstArg()) }
 
@@ -231,6 +233,7 @@ class InterviewToolsTest {
         every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
         every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns
             listOf(issuedProbe(1), issuedProbe(2, line = 30, path = "src/Export.kt"))
+        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns emptyList()
         every { answers.save(any()) } answers { withId(firstArg()) }
 
         val result = tools.run(
@@ -244,6 +247,110 @@ class InterviewToolsTest {
         )
 
         assertThat(result).contains("\"recorded\":true")
+    }
+
+    private fun earlier(ref: String, origin: AnswerOrigin, status: AnswerStatus) =
+        answer(ref).also {
+            it.origin = origin
+            it.status = status
+        }
+
+    private suspend fun recordP1(text: String, byAgent: Boolean) {
+        val who = if (byAgent) context.copy(origin = AnswerOrigin.AGENT) else context
+        tools.run(
+            call("record_answer", "question" to "Why 7?", "answer" to text, "confidence" to "sure", "probe_id" to "P1"),
+            who,
+        )
+    }
+
+    private fun stubRecording(vararg existing: InterviewAnswer): MutableList<InterviewAnswer> {
+        every { issued.findBySessionIdAndNumber(session, 1) } returns issuedProbe(1)
+        every { issued.findAllBySessionIdOrderByNumberAsc(session) } returns listOf(issuedProbe(1))
+        every { answers.findAllBySessionIdOrderByRecordedAtAsc(session) } returns existing.toList()
+        val saved = mutableListOf<InterviewAnswer>()
+        every { answers.save(capture(saved)) } answers { withId(firstArg()) }
+        return saved
+    }
+
+    @Test
+    fun `recording a probe the leaver already answered replaces that answer instead of adding another`() = runTest {
+        val before = earlier("src/Retry.kt:12", AnswerOrigin.LEAVER, AnswerStatus.CONFIRMED)
+        val saved = stubRecording(before)
+
+        recordP1("A better answer", byAgent = false)
+
+        assertThat(saved).hasSize(1)
+        assertThat(saved.single().id).isEqualTo(before.id)
+        assertThat(saved.single().answer).isEqualTo("A better answer")
+        assertThat(saved.single().status).isEqualTo(AnswerStatus.CONFIRMED)
+    }
+
+    @Test
+    fun `an agent's second proposal for a probe replaces its first proposal`() = runTest {
+        val before = earlier("src/Retry.kt:12", AnswerOrigin.AGENT, AnswerStatus.PROPOSED)
+        val saved = stubRecording(before)
+
+        recordP1("Reworded proposal", byAgent = true)
+
+        assertThat(saved.single().id).isEqualTo(before.id)
+        assertThat(saved.single().answer).isEqualTo("Reworded proposal")
+        assertThat(saved.single().status).isEqualTo(AnswerStatus.PROPOSED)
+        assertThat(saved.single().origin).isEqualTo(AnswerOrigin.AGENT)
+    }
+
+    @Test
+    fun `an agent's proposal for a probe the leaver already confirmed is not stored`() = runTest {
+        val confirmed = earlier("src/Retry.kt:12", AnswerOrigin.LEAVER, AnswerStatus.CONFIRMED)
+        val saved = stubRecording(confirmed)
+
+        val proposal = call(
+            "record_answer",
+            "question" to "Why 7?",
+            "answer" to "A new proposal",
+            "confidence" to "sure",
+            "probe_id" to "P1",
+        )
+        val result = tools.run(proposal, context.copy(origin = AnswerOrigin.AGENT))
+
+        assertThat(saved).isEmpty()
+        assertThat(result.toString()).contains("\"recorded\":false", "alreadyConfirmed")
+    }
+
+    @Test
+    fun `a proposal the leaver confirmed stays the only answer even when the agent proposes again`() = runTest {
+        val confirmed = earlier("src/Retry.kt:12", AnswerOrigin.AGENT, AnswerStatus.CONFIRMED)
+        val saved = stubRecording(confirmed)
+
+        recordP1("A new proposal", byAgent = true)
+
+        assertThat(saved).isEmpty()
+    }
+
+    @Test
+    fun `the leaver can still correct an answer they confirmed`() = runTest {
+        val saved = stubRecording(earlier("src/Retry.kt:12", AnswerOrigin.LEAVER, AnswerStatus.CONFIRMED))
+
+        recordP1("A corrected answer", byAgent = false)
+
+        assertThat(saved.single().status).isEqualTo(AnswerStatus.CONFIRMED)
+    }
+
+    @Test
+    fun `a rejected answer does not stop the probe from being answered again`() = runTest {
+        val saved = stubRecording(earlier("src/Retry.kt:12", AnswerOrigin.AGENT, AnswerStatus.REJECTED))
+
+        recordP1("Another try", byAgent = true)
+
+        assertThat(saved.single().id).isNull()
+    }
+
+    @Test
+    fun `an answer to another probe is kept as its own`() = runTest {
+        val saved = stubRecording(earlier("src/Export.kt:30", AnswerOrigin.LEAVER, AnswerStatus.CONFIRMED))
+
+        recordP1("About the retry", byAgent = false)
+
+        assertThat(saved.single().id).isNull()
     }
 
     @Test

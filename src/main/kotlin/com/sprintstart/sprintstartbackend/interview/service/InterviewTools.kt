@@ -5,7 +5,6 @@ import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolSpecDto
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
-import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
 import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewEvidenceApi
@@ -105,10 +104,13 @@ class InterviewTools(
         val probe = probeNamed(given, context)
         if (given.isNotEmpty() && probe == null) return unknownProbe(given)
         val question = call.textArgument(InterviewToolSpecs.QUESTION)
-        val fitting = probe?.let { probeFittingQuestion(question, it, book.all(context.session)) }
-        if (probe != null && fitting != null) return toolFailure(misfiledAnswer(probe, fitting))
+        probe?.let { misfiledRefusal(question, it, book.all(context.session)) }?.let { return it }
+        val kept = probe?.let { answered(context) }.orEmpty()
+        proposalNotNeeded(kept, probe, context.origin)?.let { return it }
+        val replaced = probe?.let { earlierAnswer(kept, it, context.origin) }
         val stored = answers.save(
             InterviewAnswer(
+                id = replaced?.id,
                 sessionId = context.session.value,
                 probeRef = probe?.place,
                 question = question,
@@ -118,13 +120,10 @@ class InterviewTools(
                 recordedAt = clock.instant(),
             ).apply {
                 origin = context.origin
-                status = if (context.origin == AnswerOrigin.AGENT) AnswerStatus.PROPOSED else AnswerStatus.CONFIRMED
+                status = startingStatus(context.origin)
             },
         )
-        return buildJsonObject {
-            put("recorded", true)
-            put("id", requireNotNull(stored.id).toString())
-        }
+        return recordedResult(stored, replaced != null)
     }
 
     private fun progress(context: InterviewToolContext): JsonObject {
