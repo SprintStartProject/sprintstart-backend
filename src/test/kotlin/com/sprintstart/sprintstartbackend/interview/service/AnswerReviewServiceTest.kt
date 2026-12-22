@@ -11,9 +11,11 @@ import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRe
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import java.time.Instant
@@ -25,7 +27,8 @@ class AnswerReviewServiceTest {
     private val caller = AuthId("hiro-sub")
     private val sessions = mockk<InterviewSessionService>()
     private val answers = mockk<InterviewAnswerRepository>()
-    private val service = AnswerReviewService(sessions, answers)
+    private val events = mockk<ApplicationEventPublisher>(relaxed = true)
+    private val service = AnswerReviewService(sessions, answers, events)
 
     private val departure = Departure(
         UUID.randomUUID(),
@@ -144,5 +147,41 @@ class AnswerReviewServiceTest {
         assertThat(statusOf { service.confirm(caller, InterviewAnswerId(other), null) })
             .isEqualTo(HttpStatus.NOT_FOUND)
         assertThat(statusOf { service.reject(caller, InterviewAnswerId(other)) }).isEqualTo(HttpStatus.NOT_FOUND)
+    }
+
+    @Test
+    fun `confirming a proposal tells the corpus there is a confirmed answer to publish`() {
+        val answer = stored(AnswerStatus.PROPOSED)
+
+        service.confirm(caller, id(answer), null)
+
+        verify(exactly = 1) { events.publishEvent(AnswerConfirmed(InterviewAnswerId(answer.id!!))) }
+    }
+
+    @Test
+    fun `rewording an answer that was confirmed already publishes the new words`() {
+        val answer = stored(AnswerStatus.CONFIRMED)
+
+        service.confirm(caller, id(answer), "Better words")
+
+        verify(exactly = 1) { events.publishEvent(AnswerConfirmed(InterviewAnswerId(answer.id!!))) }
+    }
+
+    @Test
+    fun `confirming what is confirmed already, as it stands, publishes nothing again`() {
+        val answer = stored(AnswerStatus.CONFIRMED)
+
+        service.confirm(caller, id(answer), null)
+
+        verify(exactly = 0) { events.publishEvent(any<Any>()) }
+    }
+
+    @Test
+    fun `rejecting an answer publishes nothing`() {
+        val answer = stored(AnswerStatus.PROPOSED)
+
+        service.reject(caller, id(answer))
+
+        verify(exactly = 0) { events.publishEvent(any<Any>()) }
     }
 }

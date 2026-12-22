@@ -6,8 +6,10 @@ import com.sprintstart.sprintstartbackend.interview.model.request.UpdateDepartur
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureKnowledgeResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.DepartureResponse
 import com.sprintstart.sprintstartbackend.interview.model.response.InterviewAnswerResponse
+import com.sprintstart.sprintstartbackend.interview.service.AnswerPublisher
 import com.sprintstart.sprintstartbackend.interview.service.DepartureKnowledgeService
 import com.sprintstart.sprintstartbackend.interview.service.DepartureService
+import com.sprintstart.sprintstartbackend.interview.service.PublishResult
 import com.sprintstart.sprintstartbackend.shared.ids.AuthId
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
 import io.swagger.v3.oas.annotations.Operation
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController
 class DepartureController(
     private val departureService: DepartureService,
     private val knowledgeService: DepartureKnowledgeService,
+    private val publisher: AnswerPublisher,
 ) {
     @Operation(
         summary = "List the departures of a project",
@@ -115,6 +118,27 @@ class DepartureController(
         @PathVariable projectId: ProjectId,
         @PathVariable departureId: DepartureId,
     ): DepartureKnowledgeResponse = knowledgeService.knowledge(projectId, departureId)
+
+    @Operation(
+        summary = "Make a leaver's confirmed knowledge searchable",
+        description = "Publishes every confirmed answer of the departure to the project's corpus, where Buddy and " +
+            "onboarding find it. Only confirmed answers are published, and publishing again replaces what was " +
+            "stored, so this also retries what failed. PM/Admin of the project only.",
+    )
+    @ApiResponses(
+        value = [
+            ApiResponse(responseCode = "200", description = "How many answers were published and how many failed"),
+            ApiResponse(responseCode = "401", description = "Authentication required"),
+            ApiResponse(responseCode = "403", description = "Not a manager of this project"),
+            ApiResponse(responseCode = "404", description = "The project has no such departure"),
+        ],
+    )
+    @PostMapping("/{departureId}/knowledge/publish")
+    @PreAuthorize("hasAnyRole('ADMIN', 'PM') and @projectAuth.canManageProject(authentication, #projectId)")
+    suspend fun publish(
+        @PathVariable projectId: ProjectId,
+        @PathVariable departureId: DepartureId,
+    ): PublishResult = publisher.publishDeparture(projectId, departureId)
 
     @Operation(
         summary = "Change a departure",

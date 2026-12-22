@@ -2,11 +2,8 @@ package com.sprintstart.sprintstartbackend.interview.service
 
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolCallDto
 import com.sprintstart.sprintstartbackend.assistant.external.BuddyToolSpecDto
-import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
+import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.entity.IssuedProbe
-import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerConfidence
-import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerOrigin
-import com.sprintstart.sprintstartbackend.interview.model.enums.AnswerStatus
 import com.sprintstart.sprintstartbackend.interview.repository.InterviewAnswerRepository
 import com.sprintstart.sprintstartbackend.offboarding.api.InterviewEvidenceApi
 import com.sprintstart.sprintstartbackend.offboarding.api.RecordsQuestion
@@ -16,6 +13,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Component
 import java.time.Clock
 
@@ -31,8 +29,11 @@ class InterviewTools(
     private val evidence: InterviewEvidenceApi,
     private val answers: InterviewAnswerRepository,
     private val book: InterviewProbeBook,
-    private val clock: Clock,
+    clock: Clock,
+    events: ApplicationEventPublisher,
 ) {
+    private val keeper = AnswerKeeper(answers, clock) { events.publishEvent(AnswerConfirmed(InterviewAnswerId(it))) }
+
     /** The tools to mount on every hop of an interview turn. */
     fun specs(): List<BuddyToolSpecDto> = InterviewToolSpecs.all
 
@@ -104,24 +105,9 @@ class InterviewTools(
         val given = call.textArgument(InterviewToolSpecs.PROBE_ID)
         val probe = probeNamed(given, context)
         if (given.isNotEmpty() && probe == null) return unknownProbe(given)
-        val stored = answers.save(
-            InterviewAnswer(
-                sessionId = context.session.value,
-                probeRef = probe?.place,
-                question = call.textArgument(InterviewToolSpecs.QUESTION),
-                answer = answer,
-                confidence = AnswerConfidence.fromWire(call.textArgument(InterviewToolSpecs.CONFIDENCE)),
-                link = probe?.link,
-                recordedAt = clock.instant(),
-            ).apply {
-                origin = context.origin
-                status = if (context.origin == AnswerOrigin.AGENT) AnswerStatus.PROPOSED else AnswerStatus.CONFIRMED
-            },
-        )
-        return buildJsonObject {
-            put("recorded", true)
-            put("id", requireNotNull(stored.id).toString())
-        }
+        val question = call.textArgument(InterviewToolSpecs.QUESTION)
+        probe?.let { misfiledRefusal(question, it, book.all(context.session)) }?.let { return it }
+        return keeper.keep(call, probe, context)
     }
 
     private fun progress(context: InterviewToolContext): JsonObject {
@@ -137,10 +123,7 @@ class InterviewTools(
 
     private fun probeNamed(ref: String, context: InterviewToolContext): IssuedProbe? = book.named(context.session, ref)
 
-    private fun answered(context: InterviewToolContext) =
-        answers
-            .findAllBySessionIdOrderByRecordedAtAsc(context.session.value)
-            .filter { it.status != AnswerStatus.REJECTED }
+    private fun answered(context: InterviewToolContext) = keeper.answered(context.session)
 
     private companion object {
         const val RISK_FILES = 25
