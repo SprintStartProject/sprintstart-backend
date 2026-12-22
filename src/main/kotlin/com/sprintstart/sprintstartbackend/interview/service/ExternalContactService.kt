@@ -1,5 +1,6 @@
 package com.sprintstart.sprintstartbackend.interview.service
 
+import com.sprintstart.sprintstartbackend.interview.model.ContactId
 import com.sprintstart.sprintstartbackend.interview.model.entity.ContactLink
 import com.sprintstart.sprintstartbackend.interview.model.entity.ExternalContact
 import com.sprintstart.sprintstartbackend.interview.model.request.ExternalContactRequest
@@ -69,9 +70,9 @@ class ExternalContactService(
      * @throws ResponseStatusException 404 if the project has no such contact; 400 as for [create].
      */
     @Transactional
-    fun update(projectId: ProjectId, contactId: UUID, request: ExternalContactRequest): ExternalContactResponse {
-        val contact = contacts.findByIdAndProjectId(contactId, projectId.value)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No contact $contactId on this project")
+    fun update(projectId: ProjectId, contactId: ContactId, request: ExternalContactRequest): ExternalContactResponse {
+        val contact = contacts.findByIdAndProjectId(contactId.value, projectId.value)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No contact ${contactId.value} on this project")
         val team = members.getProjectMembers(projectId.value).associateBy { it.userId }
         val links = checkedLinks(request, team)
         contact.name = request.name.trim()
@@ -84,13 +85,16 @@ class ExternalContactService(
 
     /** @throws ResponseStatusException 404 if the project has no such contact. */
     @Transactional
-    fun delete(projectId: ProjectId, contactId: UUID) {
-        val contact = contacts.findByIdAndProjectId(contactId, projectId.value)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No contact $contactId on this project")
+    fun delete(projectId: ProjectId, contactId: ContactId) {
+        val contact = contacts.findByIdAndProjectId(contactId.value, projectId.value)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "No contact ${contactId.value} on this project")
         contacts.delete(contact)
     }
 
-    private fun checkedLinks(request: ExternalContactRequest, team: Map<UUID, ProjectMember>): MutableList<ContactLink> {
+    private fun checkedLinks(
+        request: ExternalContactRequest,
+        team: Map<UUID, ProjectMember>,
+    ): MutableList<ContactLink> {
         val ids = request.links.map { it.memberId }
         if (ids.toSet().size != ids.size) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "A member can be linked to a contact only once")

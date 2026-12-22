@@ -46,27 +46,49 @@ object SharedKnowledgeCalculator {
         knowledge: Knowledge,
         ownerOf: (PersonKey) -> UserId?,
     ): SharedKnowledge {
-        val files = mutableMapOf<UserId, Int>()
-        val sole = mutableMapOf<UserId, Int>()
-        val weights = mutableMapOf<Pair<UserId, UserId>, Double>()
-        val counts = mutableMapOf<Pair<UserId, UserId>, Int>()
-        val strangers = mutableSetOf<PersonKey>()
+        val tally = Tally(knowledge, ownerOf)
+        histories.forEach(tally::add)
+        return tally.result()
+    }
 
-        histories.forEach { history ->
+    /** What has been counted over the files read so far. */
+    private class Tally(
+        private val knowledge: Knowledge,
+        private val ownerOf: (PersonKey) -> UserId?,
+    ) {
+        private val files = mutableMapOf<UserId, Int>()
+        private val sole = mutableMapOf<UserId, Int>()
+        private val weights = mutableMapOf<Pair<UserId, UserId>, Double>()
+        private val counts = mutableMapOf<Pair<UserId, UserId>, Int>()
+        private val strangers = mutableSetOf<PersonKey>()
+
+        fun add(history: FileHistory) {
             val known = knowledge.knowledgeOf(history).filterValues { it > 0.0 }
+            if (known.values.sum() <= 0.0) return
+            val shares = memberShares(known)
+            shares.keys.forEach { files.merge(it, 1, Int::plus) }
+            countSoleKnower(history)
+            countPairs(shares)
+        }
+
+        /** Each member's part of the file's knowledge; identities without a member are set aside. */
+        private fun memberShares(known: Map<PersonKey, Double>): Map<UserId, Double> {
             val total = known.values.sum()
-            if (total <= 0.0) return@forEach
             val shares = mutableMapOf<UserId, Double>()
             known.forEach { (person, amount) ->
                 val owner = ownerOf(person)
                 if (owner == null) strangers += person else shares.merge(owner, amount / total, Double::plus)
             }
-            shares.keys.forEach { files.merge(it, 1, Int::plus) }
+            return shares
+        }
 
+        private fun countSoleKnower(history: FileHistory) {
             val authors = knowledge.authorsOf(history)
             val owners = authors.mapNotNull(ownerOf).toSet()
             if (owners.size == 1 && authors.all { ownerOf(it) != null }) sole.merge(owners.first(), 1, Int::plus)
+        }
 
+        private fun countPairs(shares: Map<UserId, Double>) {
             val ordered = shares.entries.sortedBy { it.key.value }
             ordered.forEachIndexed { i, first ->
                 ordered.drop(i + 1).forEach { second ->
@@ -77,10 +99,13 @@ object SharedKnowledgeCalculator {
             }
         }
 
-        return SharedKnowledge(
-            members = files.mapValues { (member, count) -> MemberShare(member, count, sole[member] ?: 0) },
-            links = weights.map { (pair, weight) -> SharedLink(pair.first, pair.second, counts.getValue(pair), weight) },
-            strangers = strangers,
-        )
+        fun result() =
+            SharedKnowledge(
+                members = files.mapValues { (member, count) -> MemberShare(member, count, sole[member] ?: 0) },
+                links = weights.map { (pair, weight) ->
+                    SharedLink(pair.first, pair.second, counts.getValue(pair), weight)
+                },
+                strangers = strangers,
+            )
     }
 }

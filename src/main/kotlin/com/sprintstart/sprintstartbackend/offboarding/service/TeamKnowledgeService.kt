@@ -28,7 +28,8 @@ class TeamKnowledgeService(
         val profile = WeightProfile()
         val identities = links.identities(projectId)
         val weighed = sources.filter { profile.weightOf(it.id) > 0 }
-        val histories = FileHistories.merge(weighed.map { it.histories(projectId, asOf) })
+        val histories = FileHistories
+            .merge(weighed.map { it.histories(projectId, asOf) })
             .map(identities::resolve)
             .mapNotNull { it.seenBy(profile, asOf) }
 

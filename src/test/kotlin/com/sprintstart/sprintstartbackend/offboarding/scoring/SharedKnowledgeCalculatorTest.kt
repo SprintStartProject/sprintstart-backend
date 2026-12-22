@@ -12,9 +12,7 @@ class SharedKnowledgeCalculatorTest {
 
     /** Every listed person knows the file with the given share; the first one authors it. */
     private fun knowledge(vararg shares: Pair<String, Double>) = object : Knowledge {
-
         override fun weight(touch: Touch): Double = 1.0
-
 
         override fun knowledgeOf(history: FileHistory): Map<PersonKey, Double> =
             shares.associate { (email, share) -> PersonKey.ofEmail(email) to share }

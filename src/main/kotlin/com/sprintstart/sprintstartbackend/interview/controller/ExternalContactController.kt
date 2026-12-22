@@ -1,5 +1,6 @@
 package com.sprintstart.sprintstartbackend.interview.controller
 
+import com.sprintstart.sprintstartbackend.interview.model.ContactId
 import com.sprintstart.sprintstartbackend.interview.model.request.ExternalContactRequest
 import com.sprintstart.sprintstartbackend.interview.model.response.ExternalContactResponse
 import com.sprintstart.sprintstartbackend.interview.service.ExternalContactService
@@ -23,7 +24,6 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
-import java.util.UUID
 
 /** PM-only upkeep of the external contacts on a project's team map. */
 @RestController
@@ -76,7 +76,7 @@ class ExternalContactController(
     @PreAuthorize("hasAnyRole('ADMIN', 'PM') and @projectAuth.canManageProject(authentication, #projectId)")
     fun update(
         @PathVariable projectId: ProjectId,
-        @PathVariable contactId: UUID,
+        @PathVariable contactId: ContactId,
         @Valid @RequestBody request: ExternalContactRequest,
     ): ExternalContactResponse = service.update(projectId, contactId, request)
 
@@ -91,5 +91,8 @@ class ExternalContactController(
     @DeleteMapping("/{contactId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('ADMIN', 'PM') and @projectAuth.canManageProject(authentication, #projectId)")
-    fun delete(@PathVariable projectId: ProjectId, @PathVariable contactId: UUID) = service.delete(projectId, contactId)
+    fun delete(@PathVariable projectId: ProjectId, @PathVariable contactId: ContactId) = service.delete(
+        projectId,
+        contactId,
+    )
 }
