@@ -30,3 +30,4 @@ __pycache__/
 .worktrees/
 .worktreeinclude
 .kotlin/
+.idea/
