@@ -46,7 +46,7 @@ class AnswerDocumentTest {
     fun `the answer's own id is the document's id, so a changed answer takes the place of the old one`() {
         val given = answer()
 
-        assertThat(answerDocument(given, "Mara Keller", project).artifactId).isEqualTo(given.id.toString())
+        assertThat(answerDocument(given, "Mara Keller", project).artifactId).isEqualTo(given.id)
         assertThat(answerDocument(given, "Mara Keller", project).project).isEqualTo(project)
     }
 
@@ -63,5 +63,21 @@ class AnswerDocumentTest {
 
         assertThat(document.filename).isEqualTo("exit-interview-general.md")
         assertThat(document.content).doesNotContain("Place in the code")
+    }
+
+    @Test
+    fun `a citation of the answer is titled by the line and links to it`() {
+        val document = answerDocument(answer(), "Mara Keller", project)
+
+        assertThat(document.title).isEqualTo("Exit interview: src/main/Retry.kt:12")
+        assertThat(document.sourceUrl).isEqualTo("https://example.test/Retry.kt#L12")
+    }
+
+    @Test
+    fun `an answer about no line is titled as general knowledge and has no link`() {
+        val document = answerDocument(answer(probeRef = null, link = null), "Mara Keller", project)
+
+        assertThat(document.title).isEqualTo("Exit interview: general knowledge")
+        assertThat(document.sourceUrl).isNull()
     }
 }

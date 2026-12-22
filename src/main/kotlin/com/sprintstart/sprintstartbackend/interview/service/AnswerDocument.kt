@@ -2,16 +2,21 @@ package com.sprintstart.sprintstartbackend.interview.service
 
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
+import java.util.UUID
 
 /**
  * What the project's corpus is given of one confirmed answer.
  *
  * @property artifactId The answer's own id, so that publishing the answer again replaces what was stored.
- * @property filename Names the document in citations; it holds no path separator.
+ * @property title Names the document where a citation shows it, e.g. in Buddy's sources.
+ * @property sourceUrl Where the citation leads, the line of code the answer is about; null for a general answer.
+ * @property filename Names the document in the corpus; it holds no path separator.
  * @property project The only project whose people may find the answer.
  */
 data class AnswerDocument(
-    val artifactId: String,
+    val artifactId: UUID,
+    val title: String,
+    val sourceUrl: String?,
     val filename: String,
     val content: String,
     val project: ProjectId,
@@ -20,8 +25,9 @@ data class AnswerDocument(
 /** The document that carries [answer] of [leaver]'s exit interview into the corpus of [project]. */
 internal fun answerDocument(answer: InterviewAnswer, leaver: String, project: ProjectId): AnswerDocument {
     val place = answer.probeRef
+    val title = "Exit interview: ${place ?: "general knowledge"}"
     val text = buildString {
-        appendLine("# Exit interview: ${place ?: "general knowledge"}")
+        appendLine("# $title")
         appendLine()
         appendLine(
             "From the exit interview of $leaver, confirmed by them. " +
@@ -37,7 +43,9 @@ internal fun answerDocument(answer: InterviewAnswer, leaver: String, project: Pr
         appendLine("Answer: ${answer.answer}")
     }
     return AnswerDocument(
-        artifactId = requireNotNull(answer.id) { "A stored answer has an id" }.toString(),
+        artifactId = requireNotNull(answer.id) { "A stored answer has an id" },
+        title = title,
+        sourceUrl = answer.link,
         filename = "exit-interview-${place?.let(::slug) ?: "general"}.md",
         content = text,
         project = project,

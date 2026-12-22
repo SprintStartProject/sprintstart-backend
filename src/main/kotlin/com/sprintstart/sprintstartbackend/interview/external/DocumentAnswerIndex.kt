@@ -3,6 +3,7 @@ package com.sprintstart.sprintstartbackend.interview.external
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentId
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentIndexApi
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentIndexException
+import com.sprintstart.sprintstartbackend.ingestion.external.IndexableDocument
 import com.sprintstart.sprintstartbackend.interview.service.AnswerDocument
 import com.sprintstart.sprintstartbackend.interview.service.AnswerIndex
 import com.sprintstart.sprintstartbackend.interview.service.AnswerIndexException
@@ -18,7 +19,16 @@ class DocumentAnswerIndex(
 ) : AnswerIndex {
     override suspend fun index(document: AnswerDocument) {
         try {
-            documents.index(DocumentId(document.artifactId), document.filename, document.content, document.project)
+            documents.index(
+                IndexableDocument(
+                    id = DocumentId(document.artifactId),
+                    title = document.title,
+                    filename = document.filename,
+                    content = document.content,
+                    project = document.project,
+                    sourceUrl = document.sourceUrl,
+                ),
+            )
         } catch (e: DocumentIndexException) {
             throw AnswerIndexException(e.message ?: "The answer could not be indexed", e)
         }

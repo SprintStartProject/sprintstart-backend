@@ -3,6 +3,7 @@ package com.sprintstart.sprintstartbackend.interview.external
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentId
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentIndexApi
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentIndexException
+import com.sprintstart.sprintstartbackend.ingestion.external.IndexableDocument
 import com.sprintstart.sprintstartbackend.interview.service.AnswerDocument
 import com.sprintstart.sprintstartbackend.interview.service.AnswerIndexException
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
@@ -18,20 +19,31 @@ import kotlin.test.assertFailsWith
 class DocumentAnswerIndexTest {
     private val api = mockk<DocumentIndexApi>(relaxed = true)
     private val index = DocumentAnswerIndex(api)
-    private val project = UUID.randomUUID()
-    private val document =
-        AnswerDocument("answer-1", "exit-interview-Retry-kt-12.md", "# Exit interview", ProjectId(project))
+    private val project = ProjectId(UUID.randomUUID())
+    private val answerId = UUID.randomUUID()
+    private val document = AnswerDocument(
+        artifactId = answerId,
+        title = "Exit interview: Retry.kt:12",
+        sourceUrl = "https://example.test/Retry.kt#L12",
+        filename = "exit-interview-Retry-kt-12.md",
+        content = "# Exit interview",
+        project = project,
+    )
 
     @Test
-    fun `an answer is indexed as a document of its project`() = runTest {
+    fun `an answer is indexed as a document of its project, titled and linked for citations`() = runTest {
         index.index(document)
 
         coVerify {
             api.index(
-                DocumentId("answer-1"),
-                "exit-interview-Retry-kt-12.md",
-                "# Exit interview",
-                ProjectId(project),
+                IndexableDocument(
+                    id = DocumentId(answerId),
+                    title = "Exit interview: Retry.kt:12",
+                    filename = "exit-interview-Retry-kt-12.md",
+                    content = "# Exit interview",
+                    project = project,
+                    sourceUrl = "https://example.test/Retry.kt#L12",
+                ),
             )
         }
     }
@@ -39,7 +51,7 @@ class DocumentAnswerIndexTest {
     @Test
     fun `a corpus that fails is reported as an answer that could not be indexed`() = runTest {
         val failure = DocumentIndexException("down")
-        coEvery { api.index(any(), any(), any(), any()) } throws failure
+        coEvery { api.index(any()) } throws failure
 
         val error = assertFailsWith<AnswerIndexException> { index.index(document) }
 
