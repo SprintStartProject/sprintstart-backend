@@ -4,6 +4,7 @@ import com.sprintstart.sprintstartbackend.ingestion.external.DocumentId
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentIndexApi
 import com.sprintstart.sprintstartbackend.ingestion.external.DocumentIndexException
 import com.sprintstart.sprintstartbackend.ingestion.external.IndexableDocument
+import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.service.AnswerDocument
 import com.sprintstart.sprintstartbackend.interview.service.AnswerIndexException
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
@@ -22,7 +23,7 @@ class DocumentAnswerIndexTest {
     private val project = ProjectId(UUID.randomUUID())
     private val answerId = UUID.randomUUID()
     private val document = AnswerDocument(
-        artifactId = answerId,
+        answer = InterviewAnswerId(answerId),
         title = "Exit interview: Retry.kt:12",
         sourceUrl = "https://example.test/Retry.kt#L12",
         filename = "exit-interview-Retry-kt-12.md",

@@ -46,7 +46,7 @@ class AnswerDocumentTest {
     fun `the answer's own id is the document's id, so a changed answer takes the place of the old one`() {
         val given = answer()
 
-        assertThat(answerDocument(given, "Mara Keller", project).artifactId).isEqualTo(given.id)
+        assertThat(answerDocument(given, "Mara Keller", project).answer.value).isEqualTo(given.id)
         assertThat(answerDocument(given, "Mara Keller", project).project).isEqualTo(project)
     }
 

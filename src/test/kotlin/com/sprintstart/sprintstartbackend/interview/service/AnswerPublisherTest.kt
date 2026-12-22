@@ -83,7 +83,7 @@ class AnswerPublisherTest {
         coVerify {
             index.index(
                 match {
-                    it.artifactId == answer.id &&
+                    it.answer.value == answer.id &&
                         it.project == ProjectId(project) &&
                         "Mara Keller" in it.content
                 },
@@ -125,13 +125,13 @@ class AnswerPublisherTest {
         val last = stored(AnswerStatus.CONFIRMED, "Last")
         val waiting = stored(AnswerStatus.PROPOSED)
         every { answers.findAllByDeparture(departure.id!!) } returns listOf(first, waiting, broken, last)
-        coEvery { index.index(match { it.artifactId == broken.id }) } throws AnswerIndexException("down")
+        coEvery { index.index(match { it.answer.value == broken.id }) } throws AnswerIndexException("down")
 
         val result = publisher.publishDeparture(ProjectId(project), DepartureId(departure.id!!))
 
         assertThat(result.published).isEqualTo(2)
         assertThat(result.failed).isEqualTo(1)
-        coVerify(exactly = 0) { index.index(match { it.artifactId == waiting.id }) }
+        coVerify(exactly = 0) { index.index(match { it.answer.value == waiting.id }) }
     }
 
     @Test

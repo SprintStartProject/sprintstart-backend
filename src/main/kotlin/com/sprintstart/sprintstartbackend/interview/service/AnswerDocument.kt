@@ -1,20 +1,20 @@
 package com.sprintstart.sprintstartbackend.interview.service
 
+import com.sprintstart.sprintstartbackend.interview.model.InterviewAnswerId
 import com.sprintstart.sprintstartbackend.interview.model.entity.InterviewAnswer
 import com.sprintstart.sprintstartbackend.shared.ids.ProjectId
-import java.util.UUID
 
 /**
  * What the project's corpus is given of one confirmed answer.
  *
- * @property artifactId The answer's own id, so that publishing the answer again replaces what was stored.
+ * @property answer The answer's own id, so that publishing the answer again replaces what was stored.
  * @property title Names the document where a citation shows it, e.g. in Buddy's sources.
  * @property sourceUrl Where the citation leads, the line of code the answer is about; null for a general answer.
  * @property filename Names the document in the corpus; it holds no path separator.
  * @property project The only project whose people may find the answer.
  */
 data class AnswerDocument(
-    val artifactId: UUID,
+    val answer: InterviewAnswerId,
     val title: String,
     val sourceUrl: String?,
     val filename: String,
@@ -43,7 +43,7 @@ internal fun answerDocument(answer: InterviewAnswer, leaver: String, project: Pr
         appendLine("Answer: ${answer.answer}")
     }
     return AnswerDocument(
-        artifactId = requireNotNull(answer.id) { "A stored answer has an id" },
+        answer = InterviewAnswerId(requireNotNull(answer.id) { "A stored answer has an id" }),
         title = title,
         sourceUrl = answer.link,
         filename = "exit-interview-${place?.let(::slug) ?: "general"}.md",

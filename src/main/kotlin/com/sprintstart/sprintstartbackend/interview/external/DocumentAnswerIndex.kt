@@ -21,7 +21,7 @@ class DocumentAnswerIndex(
         try {
             documents.index(
                 IndexableDocument(
-                    id = DocumentId(document.artifactId),
+                    id = DocumentId(document.answer.value),
                     title = document.title,
                     filename = document.filename,
                     content = document.content,
